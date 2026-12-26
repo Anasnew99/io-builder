@@ -45,22 +45,32 @@
   const NUMBERS = ['uint8', 'int16', 'uint16', 'int32', 'uint32', 'float'];
   const TYPES = [...NUMBERS, 'string'], CAN_TYPES = [...NUMBERS, 'bool', 'string']; // Modbus has its own ON/OFF block types
   /* What a condition can look at, for each kind of value. All but "last" and the seconds work on the readings of the last over_s seconds. */
+  // `value` is what the number or text to compare with means, `info` says it in a sentence. Both are shown in the rule form.
+  const COUNT = 'Number of times';
   const AGG = {
-    last:    { label: 'Current value',            kinds: ['onoff', 'number', 'text'] },
-    avg:     { label: 'Average',                  kinds: ['number'], text: n => `average of ${n}` },
-    min:     { label: 'Minimum',                  kinds: ['number'], text: n => `minimum of ${n}` },
-    max:     { label: 'Maximum',                  kinds: ['number'], text: n => `maximum of ${n}` },
-    sum:     { label: 'Sum',                      kinds: ['number'], text: n => `sum of ${n}` },
-    rises:   { label: 'Times turned ON',          kinds: ['onoff'],  text: n => `times ${n} turned ON` },
-    falls:   { label: 'Times turned OFF',         kinds: ['onoff'],  text: n => `times ${n} turned OFF` },
-    on_s:    { label: 'Seconds ON',               kinds: ['onoff'],  seconds: true, text: n => `${n} ON` },   // without a break; the value is the time
-    off_s:   { label: 'Seconds OFF',              kinds: ['onoff'],  seconds: true, text: n => `${n} OFF` },
-    changes: { label: 'Times changed',            kinds: ['onoff', 'text'], text: n => `times ${n} changed` }
+    last:    { label: 'Current value (no aggregation)', kinds: ['onoff', 'number', 'text'],
+      value: { onoff: 'State', number: 'Value', text: 'Text' },
+      info: { onoff: 'Looks at the state right now.', number: 'Looks at the latest reading only. Value is in the same unit as the reading.', text: 'Looks at the latest text only. Capital letters matter.' },
+      more: 'With "For", it must stay true for that many seconds without a break. Empty: at once.' },
+    avg:     { label: 'Average',          kinds: ['number'], value: 'Average value', text: n => `average of ${n}`, info: 'The average of all readings in that time, in the same unit as the reading.' },
+    min:     { label: 'Minimum',          kinds: ['number'], value: 'Lowest value',  text: n => `minimum of ${n}`, info: 'The lowest reading in that time, in the same unit as the reading.' },
+    max:     { label: 'Maximum',          kinds: ['number'], value: 'Highest value', text: n => `maximum of ${n}`, info: 'The highest reading in that time, in the same unit as the reading.' },
+    sum:     { label: 'Sum',              kinds: ['number'], value: 'Total',         text: n => `sum of ${n}`,     info: 'All readings in that time added together. More readings give a larger total.' },
+    rises:   { label: 'Times turned ON',  kinds: ['onoff'],  value: COUNT, text: n => `times ${n} turned ON`,  info: 'A count: how many times it went from OFF to ON in that time.' },
+    falls:   { label: 'Times turned OFF', kinds: ['onoff'],  value: COUNT, text: n => `times ${n} turned OFF`, info: 'A count: how many times it went from ON to OFF in that time.' },
+    on_s:    { label: 'Seconds ON',       kinds: ['onoff'],  value: 'Seconds', seconds: true, text: n => `${n} ON`,  info: 'A time: how many seconds it has been ON without a break. It starts again from 0 when it turns OFF.' },
+    off_s:   { label: 'Seconds OFF',      kinds: ['onoff'],  value: 'Seconds', seconds: true, text: n => `${n} OFF`, info: 'A time: how many seconds it has been OFF without a break. It starts again from 0 when it turns ON.' },
+    changes: { label: 'Times changed',    kinds: ['onoff', 'text'], value: COUNT, text: n => `times ${n} changed`,
+      info: { onoff: 'A count: how many times it turned ON or OFF in that time.', text: 'A count: how many times the text became a different one in that time.' } },
+    matches: { label: 'Times equal to',   kinds: ['text'], wanted: true, value: COUNT, text: (n, w) => `times ${n} became ${w.text}`, // counted when the text turns into w.text
+      info: 'A count: how many times the text changed to "Text to count" in that time. Staying the same is not counted again.' }
   };
   const aggOf = w => w.agg || 'last';
   const BYTES = { uint8: 1, int16: 2, uint16: 2, int32: 4, uint32: 4, float: 4 };
   const RANGE = { uint8: [0, 255], int16: [-32768, 32767], uint16: [0, 65535] };
   const OPS = { '==': '=', '!=': '≠', '>': '>', '>=': '≥', '<': '<', '<=': '≤' };
+  const TEXT_OPS = { '==': '=', '!=': '≠', contains: 'contains', not_contains: 'does not contain', starts_with: 'starts with', ends_with: 'ends with', empty: 'is empty', not_empty: 'is not empty' };
+  const noValue = op => op === 'empty' || op === 'not_empty'; // these need no text to compare with
   const words = type => (BYTES[type] > 2 ? 2 : 1);
   const signalSize = s => (s.type === 'string' ? s.len : s.type === 'bool' ? 1 : BYTES[s.type]);
   const isText = v => typeof v === 'string' && v.length > 0 && v.length <= LIMIT.text && /^[ !#-[\]-~]*$/.test(v) && v === v.trimEnd(); // plain letters, without " and \
@@ -437,13 +447,13 @@
     const groups = [];
     for (const w of r.when) {
       const agg = aggOf(w), f = AGG[agg], points = w.min_points > 1 ? `, at least ${w.min_points} points` : '';
-      const cond = f && f.seconds ? `for ${{ '>': 'more than', '>=': 'at least' }[w.op] || w.op} ${w.value} s` : agg === 'last' ? `${OPS[w.op] || '?'} ${shown(w, w.value)}${w.for_s ? ` for ${w.for_s} s` : ''}` : `in ${w.over_s} s ${OPS[w.op] || '?'} ${w.value}${points}`;
+      const cond = f && f.seconds ? `for ${{ '>': 'more than', '>=': 'at least' }[w.op] || w.op} ${w.value} s` : agg === 'last' ? `${OPS[w.op] || TEXT_OPS[w.op] || '?'}${noValue(w.op) ? '' : ' ' + shown(w, w.value)}${w.for_s ? ` for ${w.for_s} s` : ''}` : `in ${w.over_s} s ${OPS[w.op] || '?'} ${w.value}${points}`;
       const g = groups[groups.length - 1];
-      if (g && g.cond === cond && g.agg === agg) g.names.push(label(w)); else groups.push({ cond, agg, wrap: f && f.text, names: [label(w)] });
+      if (g && g.cond === cond && g.agg === agg && g.w.text === w.text) g.names.push(label(w)); else groups.push({ cond, agg, w, wrap: f && f.text, names: [label(w)] });
     }
     const word = r.when.length > 1 ? (r.match === 'any' ? 'any of ' : 'all of ') : '';
     return {
-      when: word + groups.map(g => `${g.wrap ? g.wrap(nameList(g.names)) : nameList(g.names)} ${g.cond}`).join('; '),
+      when: word + groups.map(g => `${g.wrap ? g.wrap(nameList(g.names), g.w) : nameList(g.names)} ${g.cond}`).join('; '),
       then: r.then.map(t => (t.do === 'send' ? 'send telemetry'
         : t.do === 'can' ? `write CAN frame ${frameName(t.frame)}${t.every_s ? ` every ${t.every_s} s` : ''}${'end_frame' in t ? `, then ${frameName(t.end_frame)}` : ''}`
         : `${label(t)} ${shown(t, t.value)}${'back' in t ? `, then ${shown(t, t.back)}` : ''}`)).join('; ')
@@ -582,11 +592,12 @@
         if (!AGG[agg]) { err('rules', `${at}: "${agg}" is not a known aggregation function.`); return; }
         if (f && !AGG[agg].kinds.includes(kind)) { err('rules', `${at}: "${AGG[agg].label}" does not work with ${f.q.name}, which is ${{ onoff: 'ON/OFF', number: 'a number', text: 'text' }[kind]}.`); return; }
         const text = kind === 'text' && agg === 'last';
-        if (!(w.op in OPS) || (text ? typeof w.value !== 'string' : !isNum(w.value))) err('rules', `${at} is not complete.`);
-        else if (text && !['==', '!='].includes(w.op)) err('rules', `${at}: text can only be compared with = or ≠.`);
-        else if (text && !isText(w.value)) err('rules', `${at}: use 1 to ${LIMIT.text} plain letters or digits, without quotation marks or \\.`);
+        if (text ? !(w.op in TEXT_OPS) : !(w.op in OPS)) err('rules', `${at}: "${OPS[w.op] || TEXT_OPS[w.op] || w.op}" does not work with ${text ? 'text' : 'a number or ON/OFF'}.`);
+        else if (text ? !noValue(w.op) && typeof w.value !== 'string' : !isNum(w.value)) err('rules', `${at} is not complete.`);
+        else if (text && !noValue(w.op) && !isText(w.value)) err('rules', `${at}: use 1 to ${LIMIT.text} plain letters or digits, without quotation marks or \\.`);
         else if (agg === 'last' && kind === 'onoff' && (w.value !== 0 && w.value !== 1)) err('rules', `${at} must be ON or OFF.`);
-        if (text) texts++;
+        if (AGG[agg].wanted && !isText(w.text)) err('rules', `${at}: enter the text to count, 1 to ${LIMIT.text} plain letters or digits, without quotation marks or \\.`);
+        if ((text && !noValue(w.op)) || AGG[agg].wanted) texts++;
         if (agg === 'last') {
           if ('for_s' in w && (!isNum(w.for_s) || w.for_s < 0 || w.for_s > LIMIT.seconds)) err('rules', `${at}: the time must be 0 to ${LIMIT.seconds} seconds.`);
           return;
@@ -669,13 +680,14 @@
         ]
       },
       can: { // Pylontech low voltage battery, CAN protocol V1.3: little endian
-        baud: 500, query: [], broadcast: ['Bt3554;Battery_SOC', 'Bt3566;Battery_Measurements'],
+        baud: 500, query: [], broadcast: ['Bt3554;Battery_SOC', 'Bt3566;Battery_Measurements', 'Bt35E8;Battery_Maker'],
         signals: [
           { id: 1, name: 'battery_soc', from: 'Battery_SOC', byte: 0, type: 'uint16', order: 'little', mul: 1, add: 0 },
           { id: 2, name: 'battery_soh', from: 'Battery_SOC', byte: 2, type: 'uint16', order: 'little', mul: 1, add: 0 },
           { id: 3, name: 'battery_voltage', from: 'Battery_Measurements', byte: 0, type: 'int16', order: 'little', mul: 0.01, add: 0 },
           { id: 4, name: 'battery_current', from: 'Battery_Measurements', byte: 2, type: 'int16', order: 'little', mul: 0.1, add: 0 },
-          { id: 5, name: 'battery_temp', from: 'Battery_Measurements', byte: 4, type: 'int16', order: 'little', mul: 0.1, add: 0 }]
+          { id: 5, name: 'battery_temp', from: 'Battery_Measurements', byte: 4, type: 'int16', order: 'little', mul: 0.1, add: 0 },
+          { id: 6, name: 'battery_maker', from: 'Battery_Maker', byte: 0, type: 'string', len: 8 }] // text: "PYLON" and three spaces
       },
       rules: [
         { id: 1, name: 'All doors open', on: false, match: 'all', when: doors(), then: hooter() },
@@ -683,7 +695,11 @@
         { id: 3, name: 'Door open too long', match: 'any', for_s: 60, when: doors(), then: hooter() },
         { id: 4, name: 'Battery too hot', match: 'all', when: [{ src: 'can', signal: 5, op: '>', value: 50 }], then: send() },
         { id: 5, name: 'Cold room too warm', match: 'all', for_s: 900, when: [{ src: 'modbus', dev: 2, key: 6, op: '>', value: 8 }], then: send() },
-        { id: 6, name: 'Battery low', match: 'all', for_s: 10, when: [{ src: 'can', signal: 1, op: '<', value: 20 }], then: send() }
+        { id: 6, name: 'Battery low', match: 'all', for_s: 10, when: [{ src: 'can', signal: 1, op: '<', value: 20 }], then: send() },
+        // the three ways to look at a text
+        { id: 7, name: 'Wrong battery make', match: 'all', when: [{ src: 'can', signal: 6, op: '!=', value: 'PYLON', for_s: 10 }], then: send() },
+        { id: 8, name: 'Battery make changed', match: 'all', when: [{ src: 'can', signal: 6, agg: 'changes', over_s: 3600, op: '>=', value: 1 }], then: send() },
+        { id: 9, name: 'Right battery fitted again', match: 'all', when: [{ src: 'can', signal: 6, agg: 'matches', text: 'PYLON', over_s: 3600, op: '>=', value: 1 }], then: send() }
       ]
     }), empty()).project;
   }
@@ -692,7 +708,7 @@
     { id: 'cold-room', label: 'Cold room: doors, temperature, mains and battery (Modbus and CAN)', make: coldRoom }
   ];
 
-  const api = { BOARD, ONBOARD, readBoard, BAUDS, KEYS, LIMIT, BLOCKS, READ, WRITE, TYPES, CAN_TYPES, AGG, aggOf, BYTES, OPS, words, signalSize, nextId, cleanName, deviceName, encodeLabel, encodeCan, decodeCan, defaultLabel, canStrings, canIdentity,
+  const api = { BOARD, ONBOARD, readBoard, BAUDS, KEYS, LIMIT, BLOCKS, READ, WRITE, TYPES, CAN_TYPES, AGG, aggOf, BYTES, OPS, TEXT_OPS, noValue, words, signalSize, nextId, cleanName, deviceName, encodeLabel, encodeCan, decodeCan, defaultLabel, canStrings, canIdentity,
     decodeSignal, empty, toFile, toDeviceConfig, renamePins, timePerLine, format, importText, points, findPoint, pointRef, describeRule, check, EXAMPLES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.IOB = api;
 })(this);

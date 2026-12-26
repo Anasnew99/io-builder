@@ -247,7 +247,7 @@
     const q = choices(line, write).point;
     if (q && !write) {
       if (!B.AGG[line.agg].kinds.includes(q.kind)) { line.agg = 'last'; line.value = ''; }
-      if (q.kind === 'text' && line.agg === 'last' && !['==', '!='].includes(line.op)) line.op = '==';
+      if (!(line.op in (q.kind === 'text' && line.agg === 'last' ? B.TEXT_OPS : B.OPS))) line.op = '==';
     }
     if (q && q.onoff && (write || line.agg === 'last')) { line.op = '=='; if (!['0', '1'].includes(line.value)) line.value = '1'; if (write && !['0', '1', ''].includes(line.back)) line.back = ''; }
     return line;
@@ -264,15 +264,18 @@
   function ruleForm(r) {
     const when = r.when.map((w, i) => {
       const at = `rule.when.${i}.`, q = choices(w).point, pick = lineSelects(at, w, false, [i]), last = w.agg === 'last', onoff = q && q.onoff && last, text = q && q.kind === 'text' && last, seconds = !last && B.AGG[w.agg].seconds;
-      const ops = Object.entries(B.OPS).filter(([op]) => (text ? op === '==' || op === '!=' : !seconds || op === '>' || op === '>='));
+      const f = B.AGG[w.agg], by = x => (x && typeof x === 'object' ? x[q.kind] : x); // some labels depend on the type of value
+      const ops = text ? Object.entries(B.TEXT_OPS) : Object.entries(B.OPS).filter(([op]) => !seconds || op === '>' || op === '>=');
       return `<div class="cond"><div class="fields">${field('Read from', pick[0], 'grow2')}${pick[1] ? field('Device', pick[1], 'grow2') : ''}${pick[2] ? field('Name', pick[2], 'grow2') : ''}${cross('deleteWhen', [i], 'Remove line')}</div>
         ${!q ? '' : `<div class="fields">
-          ${field('Aggregation function', select(at + 'agg', w.agg, Object.entries(B.AGG).filter(([, f]) => f.kinds.includes(q.kind)).map(([id, f]) => [id, f.label])), 'w200')}
+          ${field('Aggregation function', select(at + 'agg', w.agg, Object.entries(B.AGG).filter(([, f]) => f.kinds.includes(q.kind)).map(([id, f]) => [id, f.label])), 'w260')}
+          ${B.AGG[w.agg].wanted ? field('Text to count', input(at + 'wanted', w.wanted, 'draft', { placeholder: 'text', maxlength: 16 }), 'w110') : ''}
           ${last || seconds ? '' : field('Min points', input(at + 'points', w.points, 'draft', { inputmode: 'numeric', placeholder: '1' }), 'w90')}
           ${last || seconds ? '' : field('Within (seconds)', input(at + 'time', w.time, 'draft', { inputmode: 'decimal', placeholder: '60' }), 'w110')}
-          ${onoff ? '' : field('Compare', select(at + 'op', w.op, ops), 'w70')}
-          ${field(seconds ? 'Value (seconds)' : 'Value', onoff ? select(at + 'value', w.value, ONOFF) : input(at + 'value', w.value, 'draft', text ? { placeholder: 'text', maxlength: 16 } : { inputmode: 'decimal', placeholder: seconds ? '60' : 'number' }), 'w110')}
-          ${last ? field('For (seconds)', input(at + 'time', w.time, 'draft', { inputmode: 'decimal', placeholder: '0' }), 'w110') : ''}</div>`}</div>`; }).join('');
+          ${onoff ? '' : field('Compare', select(at + 'op', w.op, ops), text ? 'w170' : 'w70')}
+          ${text && B.noValue(w.op) ? '' : field(by(f.value), onoff ? select(at + 'value', w.value, ONOFF) : input(at + 'value', w.value, 'draft', text ? { placeholder: 'text', maxlength: 16 } : { inputmode: 'decimal', placeholder: seconds ? '60' : f.value === 'Number of times' ? '5' : 'number' }), 'w110')}
+          ${last ? field('For (seconds)', input(at + 'time', w.time, 'draft', { inputmode: 'decimal', placeholder: '0' }), 'w110') : ''}</div>
+        <p class="hint info">${esc([by(f.info), f.more].filter(Boolean).join(' '))}</p>`}</div>`; }).join('');
     const then = r.then.map((t, i) => { const at = `rule.then.${i}.`, q = choices(t, true).point;
       const pick = lineSelects(at, t, true, [i]).map(x => `<td>${x}</td>`).join('');
       if (q && t.fn === 'canframe') return `<tr>${pick}
@@ -288,14 +291,13 @@
         <div class="form-row"><label class="lead" for="ruleName">Name</label><div class="w260">${input('rule.name', r.name, 'draft', { id: 'ruleName', placeholder: 'Door open too long', maxlength: 60 })}</div></div>
         <div class="form-row"><div class="lead">When</div><div><div class="inline">${select('rule.match', r.match, [['all', 'all'], ['any', 'any']], { 'aria-label': 'All or any' })} of these are true</div>
           ${when}
-          ${button('Add line', 'addWhen')}
-          <p class="hint" style="margin-top:8px">Every line has its own time. "For" means without a break; empty acts at once. "Within" looks back over that many seconds. Seconds ON and OFF also mean without a break. A point is one reading: Modbus and pins give 2 a second, CAN one per message.</p></div></div>
+          ${button('Add line', 'addWhen')}</div></div>
         <div class="form-row"><div class="lead">Then</div><div>
           <div class="scroll"><table class="lines" style="margin-top:0"><thead><tr><th>Write to</th><th>Device</th><th>Name</th><th class="w140">${r.then.some(t => t.fn === 'canframe') ? (r.then.every(t => t.fn === 'canframe') ? 'Repeat every (s)' : 'Set to / repeat (s)') : 'Set to'}</th><th>When it ends</th><th></th></tr></thead><tbody>${then}</tbody></table></div>
           ${button('Add action', 'addThen')}</div></div></div>`;
   }
 
-  const newWhen = () => ({ fn: '', group: '', id: '', agg: 'last', op: '==', value: '', time: '', points: '' });
+  const newWhen = () => ({ fn: '', group: '', id: '', agg: 'last', wanted: '', op: '==', value: '', time: '', points: '' });
   const newThen = () => ({ fn: '', group: '', id: '', value: '1', back: '0', every: '', end: '' });
   function openRule(r, isNew) {
     const list = B.points(app.doc);
@@ -311,7 +313,7 @@
         value = t(1) === t(0) ? '' : t(1) ? 1 : 0; op = '==';
       }
       const time = agg === 'last' ? x.for_s : x.over_s;
-      return { ...(write ? newThen() : newWhen()), ...(write ? {} : { agg, time: time ? String(time) : '', points: x.min_points > 1 ? String(x.min_points) : '' }),
+      return { ...(write ? newThen() : newWhen()), ...(write ? {} : { agg, wanted: String(x.text || ''), time: time ? String(time) : '', points: x.min_points > 1 ? String(x.min_points) : '' }),
         fn: write ? q.write || '' : q.fn, group: q.group, id: q.id, op, value: String(value === undefined ? '' : value), back: x.back === undefined ? '' : String(x.back) };
     };
     app.errors = [];
@@ -329,16 +331,18 @@
     out.when = r.when.map((w, i) => {
       const q = choices(w).point, at = `Line ${i + 1}`;
       if (!q) { errors.push(`${at}: choose what to read.`); return null; }
-      const text = q.kind === 'text' && w.agg === 'last', v = text ? w.value.trim() : num(w.value), time = w.time.trim() === '' ? 0 : num(w.time), points = w.points.trim() === '' ? 1 : num(w.points);
+      const text = q.kind === 'text' && w.agg === 'last', v = text ? w.value.trim() : num(w.value), bare = text && B.noValue(w.op), time = w.time.trim() === '' ? 0 : num(w.time), points = w.points.trim() === '' ? 1 : num(w.points);
       const seconds = B.AGG[w.agg].seconds;
-      if (text ? !v : !Number.isFinite(v)) errors.push(`${at}: enter a value for ${q.name}.`);
+      if (!bare && (text ? !v : !Number.isFinite(v))) { const l = B.AGG[w.agg].value; errors.push(`${at}: fill in "${typeof l === 'object' ? l[q.kind] : l}" for ${q.name}.`); }
       if (!Number.isFinite(time) || time < 0) errors.push(`${at}: the time must be a number of seconds.`);
       else if (w.agg !== 'last' && !seconds && !time) errors.push(`${at}: enter the time for "${B.AGG[w.agg].label}", in seconds.`);
       if (w.agg !== 'last' && !seconds && !(Number.isInteger(points) && points > 0)) errors.push(`${at}: the minimum points must be a whole number, 1 or more.`);
       const ref = B.pointRef(q);
-      if (w.agg === 'last') return { ...ref, op: w.op, value: v, ...(time ? { for_s: time } : {}) };
+      if (w.agg === 'last') return { ...ref, op: w.op, ...(bare ? {} : { value: v }), ...(time ? { for_s: time } : {}) };
       if (seconds) return { ...ref, agg: w.agg, op: w.op, value: v };
-      return { ...ref, agg: w.agg, over_s: time, ...(points > 1 ? { min_points: points } : {}), op: w.op, value: v };
+      const wanted = B.AGG[w.agg].wanted ? { text: w.wanted.trim() } : {};
+      if (wanted.text === '') errors.push(`${at}: enter the text to count.`);
+      return { ...ref, agg: w.agg, ...wanted, over_s: time, ...(points > 1 ? { min_points: points } : {}), op: w.op, value: v };
     });
     out.then = r.then.map((t, i) => {
       if (t.fn === 'send') return { do: 'send' };

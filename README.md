@@ -21,13 +21,15 @@ A rule has one or more conditions and one or more actions. Each condition has it
 - A door opens more than 5 times in 60 seconds: turn on the hooter.
 - The average temperature over 3600 seconds, from at least 10 readings, is above 78: send telemetry.
 
-What a condition can look at depends on the type of value:
+What a condition can look at depends on the type of value. Current value looks at the latest reading only, with no aggregation. The others work on the readings of a time you choose, except Seconds ON and Seconds OFF, which count without a break.
 
 | Type | Functions |
 |---|---|
 | ON/OFF | Current value, Times turned ON, Times turned OFF, Seconds ON, Seconds OFF, Times changed |
 | Number | Current value, Average, Minimum, Maximum, Sum |
-| Text | Current value, Times changed |
+| Text | Current value, Times changed, Times equal to |
+
+Text can be compared with =, ≠, contains, does not contain, starts with, ends with, is empty and is not empty.
 
 A rule can write a Modbus coil or register, switch an onboard output, write a CAN frame, or send telemetry.
 

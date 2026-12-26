@@ -65,7 +65,7 @@ td.off { opacity: .5; }
 .fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .fields label, .field { display: block; }
 .fields label > span, .field > span { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 3px; }
-.w70 { width: 70px; } .w90 { width: 90px; } .w110 { width: 110px; } .w140 { width: 140px; } .w200 { width: 200px; } .w260 { width: 260px; }
+.w70 { width: 70px; } .w90 { width: 90px; } .w110 { width: 110px; } .w140 { width: 140px; } .w170 { width: 170px; } .w200 { width: 200px; } .w260 { width: 260px; }
 .check { display: inline-flex !important; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
 .check > span { margin: 0 !important; font-size: 14px !important; color: var(--text) !important; }
 
@@ -145,3 +145,4 @@ dialog .ticks { max-height: 300px; overflow: auto; display: grid; grid-template-
 .cond .fields .btn { margin-left: auto; }
 .grow2 { flex: 1 1 170px; max-width: 290px; min-width: 0; }
 .cond + .btn { margin-top: 2px; }
+.cond .info { margin-top: 8px; max-width: none; }
