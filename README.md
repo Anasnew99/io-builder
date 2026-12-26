@@ -1,0 +1,110 @@
+# IO Builder
+
+A web page for setting up the inputs, outputs and rules of an IoT device. It exports everything as one JSON file for the device firmware.
+
+It is plain HTML, CSS and JavaScript. There is nothing to install or build, and it works offline.
+
+## What it does
+
+| Tab | What you set up |
+|---|---|
+| **Modbus** | Devices, templates and value names: coils, input status, holding registers and input registers |
+| **CAN** | Query Frames (messages that ask for data), Broadcast Filters (messages to keep, and the values inside them) and Write Frames (commands a rule can send) |
+| **Onboard I/O** | The unit's own pins: digital, analog and 1-wire inputs, and digital outputs |
+| **Rules** | When an input meets a condition, do something |
+
+### Rules
+
+A rule has one or more conditions and one or more actions. Each condition has its own time in seconds. For example:
+
+- A door is open for 60 seconds: turn on the hooter.
+- A door opens more than 5 times in 60 seconds: turn on the hooter.
+- The average temperature over 3600 seconds, from at least 10 readings, is above 78: send telemetry.
+
+What a condition can look at depends on the type of value:
+
+| Type | Functions |
+|---|---|
+| ON/OFF | Current value, Times turned ON, Times turned OFF, Seconds ON, Seconds OFF, Times changed |
+| Number | Current value, Average, Minimum, Maximum, Sum |
+| Text | Current value, Times changed |
+
+A rule can write a Modbus coil or register, switch an onboard output, write a CAN frame, or send telemetry.
+
+## How to use it
+
+1. Download or clone this repository.
+2. Open `index.html` in a browser.
+3. Choose **Load example** to see a finished setup, or **New** to start from nothing.
+4. Choose **Export JSON** when you are done.
+
+Your work is saved in the browser as you go. The preview on the right shows the JSON and lists anything that needs fixing.
+
+**Import** accepts an exported file, a Modbus template configuration, or a list of CAN strings such as `t7DF802010C0000000000` and `Bt2A18@0:01;BMS_Temps`.
+
+### Your own examples
+
+To add examples that stay on your computer, put a file called `examples.local.js` next to `index.html`. Git ignores it, and the page works the same without it.
+
+```js
+window.IOB_LOCAL = {
+  examples: [{
+    id: 'my-site',
+    label: 'My site',
+    file: { /* paste an exported JSON file here */ }
+  }]
+};
+```
+
+The first one opens when nothing is saved in the browser yet. It is a script and not a `.json` file, because a page opened by double-click is not allowed to read a `.json` file.
+
+## The JSON file
+
+```json
+{
+  "schema": 1,
+  "name": "Site name",
+  "modbus": { "keys": {}, "templates": {}, "devices": [] },
+  "can": { "baud": 250, "query_ms": 1000, "query": [], "broadcast": [], "signals": [], "write": [] },
+  "board": {
+    "digital_in": [{ "pin": "DIN1", "name": "door" }],
+    "analog_in": [],
+    "one_wire_in": [],
+    "digital_out": [{ "pin": "DOUT1", "name": "hooter" }]
+  },
+  "rules": [
+    {
+      "id": 1,
+      "name": "Door open too long",
+      "match": "all",
+      "when": [{ "src": "board", "pin": "DIN1", "op": "==", "value": 1, "for_s": 60 }],
+      "then": [{ "do": "set", "src": "board", "pin": "DOUT1", "value": 1, "back": 0 }]
+    }
+  ]
+}
+```
+
+`back` is the value the output returns to when the rule ends.
+
+## Files
+
+| File | Contents |
+|---|---|
+| `index.html` | The page |
+| `app.js` | The screens |
+| `core.js` | File format, import, export and checks. It has no screen code, so it also runs in Node |
+| `style.css` | Styles |
+
+## Status and next plan
+
+The builder works. **The exported rules do not run on a device yet**, because that needs firmware that can read this file.
+
+The next plan is to create a **C library** that:
+
+- loads the exported JSON and refuses a faulty file with a reason
+- reads Modbus, CAN and onboard inputs through a few small functions each board provides
+- runs the rules, switches the outputs, writes CAN frames and sends telemetry
+- uses a fixed amount of memory, so it suits small controllers
+- can be reused in different firmware projects
+
+After that it will be tested on real hardware.

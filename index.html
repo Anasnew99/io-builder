@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IO Builder</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>IO Builder</h1>
+    <label class="site"><span>Site</span><input id="site" type="text" maxlength="60" autocomplete="off"></label>
+    <nav id="tabs" class="tabs" aria-label="Sections"></nav>
+    <div class="top-actions">
+      <button class="btn quiet" data-act="new">New</button>
+      <button class="btn quiet" data-act="example">Load example</button>
+      <button class="btn" data-act="import">Import</button>
+      <button class="btn" data-act="preview" id="previewBtn">Preview JSON</button>
+      <button class="btn primary" data-act="export">Export JSON</button>
+    </div>
+  </header>
+
+  <div class="layout" id="layout">
+    <main id="main"></main>
+    <aside id="preview" aria-label="JSON preview">
+      <div class="preview-head">
+        <h2>JSON preview</h2>
+        <select id="part" aria-label="Part to show">
+          <option value="all">Whole file</option>
+          <option value="modbus">Modbus only</option>
+          <option value="can">CAN only</option>
+          <option value="board">Onboard I/O only</option>
+          <option value="rules">Rules only</option>
+          <option value="device">Device config (keys 31 to 34)</option>
+          <option value="js">CAN strings, JS Array</option>
+          <option value="c">CAN strings, C Header</option>
+          <option value="raw">CAN strings, Raw Lines</option>
+        </select>
+        <button class="btn small" data-act="copyJson">Copy</button>
+        <button class="btn small" data-act="downloadPart">Download</button>
+        <button class="btn small quiet" data-act="preview" aria-label="Close preview">✕</button>
+      </div>
+      <p id="partNote" class="hint" hidden>For the CAN lists in the dashboard. CAN values, Onboard I/O, rules and Modbus are not in here, because the firmware has no keys for them yet.</p>
+      <p id="unsaved" class="note" role="status" hidden></p>
+      <div id="problems"></div>
+      <pre id="json" tabindex="0"></pre>
+    </aside>
+  </div>
+
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="core.js"></script>
+  <script src="examples.local.js"></script> <!-- optional: your own examples, see README -->
+  <script src="app.js"></script>
+</body>
+</html>
