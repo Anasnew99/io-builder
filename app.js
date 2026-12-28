@@ -70,10 +70,12 @@
       <td>${input(at + 'model', d.model, 'text', { 'aria-label': 'Model or label' })}</td>
       <td class="w90">${input(at + 'group', d.group, 'text', { 'aria-label': 'Group' })}</td>
       <td class="w140">${select(at + 'tpl_id', d.tpl_id, tpl, { 'data-t': 'int', 'aria-label': 'Template' })}</td>
+      <td><input type="checkbox" data-act-change="deviceTelemetry" data-args="[${i}]"${d.telemetry ? ' checked' : ''} aria-label="Send ${esc(B.deviceName(d))} to telemetry"></td>
+      <td class="w90">${d.telemetry ? input(at + 'telemetry.every_s', d.telemetry.every_s, 'int', { 'aria-label': 'Telemetry interval in seconds' }) : ''}</td>
       <td class="acts">${button('Clone', 'cloneDevice', [i])} ${cross('deleteDevice', [i], 'Delete device')}</td></tr>`; }).join('');
-    return `<div class="head"><p class="hint grow">Each device is one unit on the Modbus line. The slave ID is the unit's own number. The template says which values it has.</p>
+    return `<div class="head"><p class="hint grow">Each device is one unit on the Modbus line. The slave ID is the unit's own number. The template says which values it has. Tick Telemetry to send those values to the cloud, once every interval.</p>
       <div class="right">${button('Add device', 'addDevice', [], 'primary')}</div></div>
-      <div class="panel scroll">${rows ? `<table style="min-width:820px"><thead><tr><th>ID</th><th>Slave ID</th><th>Host</th><th>Port</th><th>Model / label</th><th>Group</th><th>Template</th><th class="acts"></th></tr></thead><tbody>${rows}</tbody></table>`
+      <div class="panel scroll">${rows ? `<table style="min-width:960px"><thead><tr><th>ID</th><th>Slave ID</th><th>Host</th><th>Port</th><th>Model / label</th><th>Group</th><th>Template</th><th>Telemetry</th><th>Interval (s)</th><th class="acts"></th></tr></thead><tbody>${rows}</tbody></table>`
         : '<div class="empty">No devices yet. Add a template first, then a device that uses it.</div>'}</div>`;
   }
 
@@ -126,10 +128,10 @@
   // ---------- CAN tab ----------
   function canView() {
     if (app.can) return canForm(app.can);
-    const table = (list, receive) => `<div class="panel scroll"><table style="min-width:720px"><thead><tr><th>Name</th><th>CAN ID</th><th>DLC</th><th>${receive ? 'State Separation' : 'Data Payload'}</th>${receive ? '<th>Values</th>' : ''}<th>CAN string</th><th></th></tr></thead><tbody>
+    const table = (list, receive) => `<div class="panel scroll"><table style="min-width:720px"><thead><tr><th>Name</th><th>CAN ID</th><th>DLC</th><th>${receive ? 'State Separation' : 'Data Payload'}</th>${receive ? '<th>Values</th><th>Telemetry</th>' : ''}<th>CAN string</th><th></th></tr></thead><tbody>
       ${list.map(m => { const s = B.encodeCan(m); return `<tr><td><b>${esc(m.label)}</b></td><td class="mono">${m.id}${m.ext ? ' <span class="hint">Extended</span>' : ''}</td><td>${m.dlc}</td>
         <td class="mono">${receive ? Object.entries(m.match).map(([i, v]) => `B${i} = ${v}`).join(', ') || '<span class="hint">any data</span>' : m.rtr ? '<span class="hint">RTR Frame</span>' : m.data.slice(0, m.dlc).join(' ')}</td>
-        ${receive ? `<td class="name">${m.signals.map(x => esc(x.name)).join(', ') || '<span class="hint">none</span>'}</td>` : ''}
+        ${receive ? `<td class="name">${m.signals.map(x => esc(x.name)).join(', ') || '<span class="hint">none</span>'}</td><td style="white-space:nowrap">${m.telemetry ? `every ${esc(m.telemetry.every_s)} s` : '<span class="hint">off</span>'}</td>` : ''}
         <td><button class="btn small quiet mono" data-act="copyText" data-args="${esc(JSON.stringify([s]))}" title="Copy">${esc(s)}</button></td>
         <td class="acts">${button('Edit', 'editCan', [m.uid])} ${button('Duplicate', 'duplicateCan', [m.uid])} ${cross('deleteCan', [m.uid], 'Delete ' + m.label)}</td></tr>`; }).join('')}</tbody></table></div>`;
     const receive = app.doc.can.filter(m => m.kind === 'receive'), send = app.doc.can.filter(m => m.kind === 'send'), write = app.doc.can.filter(m => m.kind === 'write');
@@ -174,13 +176,16 @@
       <div class="panel canstring"><span class="hint">CAN string</span><code id="canString"></code></div>
       ${receive ? `<div class="panel"><div class="head"><h3>Values in this message</h3><p class="hint grow">Real value = number in the bytes × multiplier + add. Take these from the unit's CAN document.</p><div class="right">${button('Add value', 'addSignal')}</div></div>
         ${signals ? `<div class="scroll"><table style="min-width:800px"><thead><tr><th>Name</th><th>First byte</th><th>Data type</th><th>Byte order, bit or length</th><th>Multiplier</th><th>Add</th><th></th></tr></thead><tbody>${signals}</tbody></table></div>`
-          : '<p class="hint">No values yet. A rule can only use values listed here.</p>'}</div>` : ''}`;
+          : '<p class="hint">No values yet. A rule can only use values listed here.</p>'}</div>
+      <div class="panel"><h3>Telemetry</h3><p class="hint">Sends the values of this message to the cloud, once every interval. A rule can still send telemetry in between.</p>
+        <div class="fields" style="margin-top:8px"><label class="check"><input type="checkbox" data-act-change="canTelemetry"${m.telemetry ? ' checked' : ''}><span>Send to telemetry</span></label>
+        ${m.telemetry ? field('Interval (seconds)', input('can.telemetry.every_s', m.telemetry.every_s, 'draft', { inputmode: 'numeric' }), 'w140') : ''}</div></div>` : ''}`;
   }
 
   /* The message as it will be saved. */
   function draftCan(d) {
     const m = { uid: d.uid, kind: d.kind, id: d.id.padStart(d.ext ? 8 : 3, '0'), ext: d.ext, rtr: d.rtr, dlc: d.dlc, label: d.label.trim() || B.defaultLabel(d.kind, d.id.padStart(d.ext ? 8 : 3, '0')), data: d.data.map((v, i) => (i < d.dlc ? (v || '').padStart(2, '0') : '00')), match: {},
-      ...(d.kind === 'write' ? { frame: d.frame } : {}),
+      ...(d.kind === 'write' ? { frame: d.frame } : {}), ...(d.telemetry ? { telemetry: { every_s: num(d.telemetry.every_s) } } : {}),
       signals: d.signals.map(s => ({ ...(s.type === 'string' ? { len: s.len } : s.type === 'bool' ? { bit: s.bit } : {}), id: s.id, name: B.cleanName(s.name), byte: s.byte, type: s.type, order: s.order, mul: s.type === 'string' || s.type === 'bool' ? 1 : num(s.mul), add: s.type === 'string' || s.type === 'bool' ? 0 : num(s.add) })) };
     for (const i in d.match) m.match[i] = m.data[i];
     return m;
@@ -538,12 +543,15 @@
     $('tickAll').onchange = e => $('dialog').querySelectorAll('[name=n]').forEach(x => { x.checked = e.target.checked; });
   }
 
+  const TELEMETRY_S = 60; // the interval a new tick starts with
   const changes = {
     rekey(el, tpl, i, old) {
       const map = app.doc.modbus.templates[tpl][i].map;
       map[el.value] = map[old]; delete map[old]; render();
     },
     matchByte(el, i) { if (el.checked) app.can.match[i] = app.can.data[i]; else delete app.can.match[i]; render(); },
+    deviceTelemetry(el, i) { const d = app.doc.modbus.devices[i]; if (el.checked) d.telemetry = { every_s: TELEMETRY_S }; else delete d.telemetry; render(); },
+    canTelemetry(el) { if (el.checked) app.can.telemetry = { every_s: String(TELEMETRY_S) }; else delete app.can.telemetry; render(); },
     canRtr(el) { app.can.rtr = el.checked; render(); },
     ruleOn(el, i) { const r = app.doc.rules[i]; if (el.checked) delete r.on; else r.on = false; app.doc.rules[i] = orderRule(r); render(); }
   };
@@ -580,7 +588,7 @@
   const nextFrameId = () => B.nextId(app.doc.can.map(m => m.frame));
   function openCan(m) {
     app.errors = [];
-    app.can = { ...copy(m), signals: m.signals.map(s => ({ ...s, mul: String(s.mul), add: String(s.add) })) };
+    app.can = { ...copy(m), signals: m.signals.map(s => ({ ...s, mul: String(s.mul), add: String(s.add) })), ...(m.telemetry ? { telemetry: { every_s: String(m.telemetry.every_s || '') } } : {}) };
     app.can.before = JSON.stringify(app.can);
   }
 
@@ -725,8 +733,9 @@
       // Like the CAN tool, a new message replaces the one it is equal to, but only after asking. Values are never dropped.
       const same = errors.length ? null : others.find(x => B.canIdentity(x) === B.canIdentity(m)), replace = same && !m.uid && !(same.signals.length && m.signals.length);
       if (replace && !m.signals.length) m.signals = copy(same.signals);
+      if (replace && !m.telemetry && same.telemetry) m.telemetry = copy(same.telemetry);
       // Values find their message by its tag, so a tag may only be used twice when there are no values
-      if (d.kind === 'receive' && others.some(x => x.kind === 'receive' && !(replace && x === same) && (x.signals.length || m.signals.length) && B.encodeLabel(x.label) === B.encodeLabel(m.label))) errors.push('Another Broadcast Filter already has this tag. Values need a tag of their own.');
+      if (d.kind === 'receive' && others.some(x => x.kind === 'receive' && !(replace && x === same) && [x, m].some(y => y.signals.length || y.telemetry) && B.encodeLabel(x.label) === B.encodeLabel(m.label))) errors.push('Another Broadcast Filter already has this tag. Values and telemetry need a tag of their own.');
       if (!errors.length) {
         if (same && !replace) errors.push(d.kind !== 'receive' ? `The ${KIND[d.kind]} ${same.label} is exactly the same.` : `The Broadcast Filter ${same.label} already has this CAN ID with the same filter bytes. Add the values there, or change the filter bytes.`);
         const names = others.flatMap(x => (replace && x === same ? [] : x.signals.map(s => s.name)));
@@ -741,7 +750,7 @@
         app.can = null; render(); toast(`Saved ${m.label}.`);
       };
       if (!replace) { put(); return; }
-      confirmBox(`Replace ${same.label}?`, d.kind !== 'receive' ? `It is exactly the same ${KIND[d.kind]}.` : `It has the same CAN ID and the same filter bytes.${same.signals.length ? ' Its values are kept.' : ''}`, 'Replace', () => { m.uid = same.uid; if (m.kind === 'write') m.frame = same.frame; put(); }); // rules keep pointing at it
+      confirmBox(`Replace ${same.label}?`, d.kind !== 'receive' ? `It is exactly the same ${KIND[d.kind]}.` : `It has the same CAN ID and the same filter bytes.${same.signals.length ? ' Its values are kept.' : ''}${same.telemetry ? ' It stays in telemetry.' : ''}`, 'Replace', () => { m.uid = same.uid; if (m.kind === 'write') m.frame = same.frame; put(); }); // rules keep pointing at it
     },
 
     addRule() { openRule({ id: B.nextId(app.doc.rules.map(r => r.id)), when: [], then: [] }, true); app.rule.when.push(newWhen()); app.rule.then.push(newThen()); app.rule.before = JSON.stringify({ ...app.rule, before: undefined }); render(); focusFirst(); },
