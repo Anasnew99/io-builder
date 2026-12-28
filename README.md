@@ -13,6 +13,10 @@ It is plain HTML, CSS and JavaScript. There is nothing to install or build, and 
 | **Onboard I/O** | The unit's own pins: digital, analog and 1-wire inputs, and digital outputs |
 | **Rules** | When an input meets a condition, do something |
 
+### Telemetry
+
+Tick **Telemetry** on a Modbus device, or **Send to telemetry** on a CAN Broadcast Filter, to send its values to the cloud. Each has its own interval, 1 to 86400 seconds. A rule can also send telemetry at any moment.
+
 ### Rules
 
 A rule has one or more conditions and one or more actions. Each condition has its own time in seconds. For example:
@@ -87,6 +91,11 @@ The first one opens when nothing is saved in the browser yet. It is a script and
 ```
 
 `back` is the value the output returns to when the rule ends.
+
+Telemetry is off unless the file says otherwise:
+
+- A Modbus device that is sent has `"telemetry": { "every_s": 60 }`.
+- CAN has a list, `"telemetry": [{ "from": "BMS_Temps", "every_s": 60 }]`, inside `can`. `from` is the tag of the Broadcast Filter.
 
 ## Files
 

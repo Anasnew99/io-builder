@@ -18,7 +18,7 @@
   // The numbered keys of the unit's own config that IO Builder can fill, and how many entries they hold.
   const KEYS = { baud: 31, query: 32, send: 33, receive: 34 }, BAUDS = [125, 250, 500, 1000];
   // The limits of the C library. Keep the two in step.
-  const LIMIT = { dev: 16, block: 32, point: 64, rule: 32, when: 16, then: 4, regs: 32, name: 23, host: 39, label: 39, canString: 95, send: 30, receive: 60, window: 16, frame: 16, texts: 16, text: 16, pin: 11, seconds: 2000000 };
+  const LIMIT = { dev: 16, block: 32, point: 64, rule: 32, when: 16, then: 4, regs: 32, name: 23, host: 39, label: 39, canString: 95, send: 30, receive: 60, window: 16, frame: 16, texts: 16, text: 16, pin: 11, seconds: 2000000, telemetry: 86400 };
   const POLL_S = 0.5, SLOTS = 60; // the C library reads Modbus and pins twice a second, and keeps the time of a function in 60 slots
 
   // ---------- Modbus and CAN vocabulary ----------
@@ -76,6 +76,7 @@
   const isText = v => typeof v === 'string' && v.length > 0 && v.length <= LIMIT.text && /^[ !#-[\]-~]*$/.test(v) && v === v.trimEnd(); // plain letters, without " and \
   const isNum = v => typeof v === 'number' && Number.isFinite(v);
   const isInt = v => Number.isInteger(v);
+  const isEvery = v => isInt(v) && v >= 1 && v <= LIMIT.telemetry; // seconds between two sends to the cloud
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
   const nextId = ids => ids.reduce((m, n) => Math.max(m, Number(n) || 0), 0) + 1;
   const cleanName = s => String(s).trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_]/g, '');
@@ -199,6 +200,8 @@
     can.broadcast = receive.map(encodeCan);
     can.signals = receive.flatMap(m => m.signals.map(s => ({ id: s.id, name: s.name, from: encodeLabel(m.label), byte: s.byte, type: s.type,
       ...(s.type === 'string' ? { len: s.len } : s.type === 'bool' ? { bit: s.bit } : { order: s.order, mul: s.mul, add: s.add }) })));
+    const cloud = receive.filter(m => m.telemetry);
+    if (cloud.length) can.telemetry = cloud.map(m => ({ from: encodeLabel(m.label), every_s: m.telemetry.every_s })); // a filter that is not listed is not sent on its own
     const write = p.can.filter(m => m.kind === 'write');
     if (write.length) can.write = write.map(m => ({ id: m.frame, name: m.label, frame: encodeCan(m) })); // sent only when a rule says so
     const board = Object.fromEntries(Object.entries(ONBOARD).map(([k, o]) => [k, p.board[k].map(x => ({ pin: x.pin, name: x.name, ...(o.scale ? { mul: x.mul, add: x.add } : {}) }))]));
@@ -278,6 +281,7 @@
     }
     m.keys = Object.fromEntries(Object.entries(m.keys).map(([k, n]) => [k, String(n)]));
     if (m.devices.some(d => !isObj(d))) throw new Error('The Modbus device list is not in the Modbus Builder format.');
+    m.devices.forEach(d => { if ('telemetry' in d && !isObj(d.telemetry)) throw new Error(`${deviceName(d)}: "telemetry" must look like { "every_s": 60 }. Leave it out to send nothing.`); });
     return m;
   }
 
@@ -317,7 +321,7 @@
       if (isInt(c.query_ms)) p.bus.query = c.query_ms;
       p.name = typeof doc.name === 'string' && doc.name.trim() ? doc.name.trim() : 'Imported site';
       p.modbus = readModbus(doc.modbus || {});
-      for (const k of ['query', 'broadcast', 'signals', 'write']) if (k in c && !Array.isArray(c[k])) throw new Error(`"can.${k}" must be a list.`);
+      for (const k of ['query', 'broadcast', 'signals', 'telemetry', 'write']) if (k in c && !Array.isArray(c[k])) throw new Error(`"can.${k}" must be a list.`);
       for (const [kind, list] of [['send', c.query], ['receive', c.broadcast]]) {
         (list || []).forEach((s, i) => {
           const m = decodeCan(s, notes);
@@ -332,6 +336,10 @@
         if (!m) { notes.push(`Skipped CAN value "${s && s.name}": there is no Broadcast Filter called "${s && s.from}".`); continue; }
         m.signals.push({ id: s.id, name: String(s.name || ''), byte: s.byte, type: s.type, order: s.order === 'little' ? 'little' : 'big',
           mul: 'mul' in s ? s.mul : 1, add: 'add' in s ? s.add : 0, ...(s.type === 'string' ? { len: s.len } : s.type === 'bool' ? { bit: s.bit || 0 } : {}) });
+      }
+      for (const t of c.telemetry || []) {
+        const m = isObj(t) && p.can.find(x => x.kind === 'receive' && encodeLabel(x.label) === t.from);
+        if (m) m.telemetry = { every_s: t.every_s }; else notes.push(`Skipped CAN telemetry for "${t && t.from}": there is no Broadcast Filter with that tag.`);
       }
       for (const w of c.write || []) {
         const m = isObj(w) && decodeCan(w.frame, notes);
@@ -376,7 +384,7 @@
       if (!m) { notes.push(`Skipped "${String(s).slice(0, 60)}": it is not a valid CAN string.`); continue; }
       if (m.kind === 'send' && label) m.label = label;
       const i = can.findIndex(x => canIdentity(x) === canIdentity(m));
-      if (i >= 0) { m.uid = can[i].uid; m.signals = can[i].signals; can[i] = m; }
+      if (i >= 0) { m.uid = can[i].uid; m.signals = can[i].signals; if (can[i].telemetry) m.telemetry = can[i].telemetry; can[i] = m; }
       else { withUids([m], can.map(x => x.uid)); can.push(m); }
       count++;
     }
@@ -480,6 +488,7 @@
       if (!d.host) err('modbus', `${n}: the host is empty.`);
       else if (String(d.host).length > LIMIT.host) err('modbus', `${n}: the host is longer than ${LIMIT.host} characters.`);
       if (!m.templates[d.tpl_id]) err('modbus', `${n}: template ${d.tpl_id} does not exist.`);
+      if (d.telemetry && !isEvery(d.telemetry.every_s)) err('modbus', `${n}: the telemetry interval must be 1 to ${LIMIT.telemetry} whole seconds.`);
     }
     for (const [tpl, blocks] of Object.entries(m.templates)) {
       repeated(blocks.flatMap(b => Object.keys(b.map))).forEach(k =>
@@ -523,13 +532,15 @@
     writes.filter(x => !isInt(x.frame)).forEach(x => err('can', `${x.label}: the ID must be a whole number.`));
     repeated(writes.map(x => x.label)).forEach(l => warn('can', `Two Write Frames are called ${l}.`));
     repeated(receive.map(x => encodeLabel(x.label))).forEach(l => {
-      const used = receive.some(x => encodeLabel(x.label) === l && x.signals.length);
+      const used = receive.some(x => encodeLabel(x.label) === l && (x.signals.length || x.telemetry));
       (used ? err : warn)('can', `Two Broadcast Filters have the tag ${decodeURIComponent(l)}. Each needs its own.`);
     });
     for (const x of p.can) if (x.data.some(v => !/^[0-9A-F]{2}$/.test(v)) || !decodeCan(encodeCan(x))) err('can', `${x.label}: the ID, length or bytes are not valid.`);
     for (const x of receive) {
-      if (!x.signals.length) continue;
-      if (x.rtr) err('can', `${x.label}: an RTR Frame carries no data, so it cannot have values.`);
+      if (x.telemetry && !isEvery(x.telemetry.every_s)) err('can', `${x.label}: the telemetry interval must be 1 to ${LIMIT.telemetry} whole seconds.`);
+      if (x.telemetry && !x.signals.length) warn('can', `${x.label}: is sent to telemetry but has no values listed.`);
+      if (!x.signals.length && !x.telemetry) continue;
+      if (x.rtr && x.signals.length) err('can', `${x.label}: an RTR Frame carries no data, so it cannot have values.`);
       if (encodeLabel(x.label).length > LIMIT.label || encodeCan(x).length > LIMIT.canString) err('can', `${x.label}: the name is too long. Use up to ${LIMIT.label} characters.`);
       for (const s of x.signals) {
         const n = `${x.label}, ${s.name || 'unnamed value'}`;
