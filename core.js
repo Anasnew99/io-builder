@@ -78,6 +78,7 @@
   const isInt = v => Number.isInteger(v);
   const isEvery = v => isInt(v) && v >= 1 && v <= LIMIT.telemetry; // seconds between two sends to the cloud
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const isOff = x => x.on === false; // devices, CAN messages and rules are on unless the file says otherwise
   const nextId = ids => ids.reduce((m, n) => Math.max(m, Number(n) || 0), 0) + 1;
   const cleanName = s => String(s).trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_]/g, '');
   const deviceName = d => `${d.model || 'Device ' + d.id} (slave ${d.slave})`;
@@ -139,7 +140,7 @@
 
   /* The three outputs of the CAN tool, letter for letter: 'js', 'c' or 'raw'. */
   function canStrings(p, format) {
-    p = { can: p.can.filter(m => m.kind !== 'write') }; // the CAN tool has no Write Frames, and the unit would keep sending them as queries
+    p = { can: p.can.filter(m => m.kind !== 'write' && !isOff(m)) }; // the CAN tool has no Write Frames, and the unit would keep sending them as queries
     if (!p.can.length) return '// No CAN messages yet.';
     if (format === 'raw') return p.can.map(encodeCan).join('\n');
     const c = format === 'c', lines = p.can.map((m, i) => {
@@ -190,11 +191,9 @@
   // ---------- The project being edited, and the file it becomes ----------
   const empty = () => ({ name: 'New site', modbus: { keys: {}, templates: {}, devices: [] }, bus: {}, can: [], board: newBoard(), rules: [] });
 
-  function toFile(p) {
-    const send = p.can.filter(m => m.kind === 'send'), receive = p.can.filter(m => m.kind === 'receive');
-    const can = {};
-    if (isInt(p.bus.baud)) can.baud = p.bus.baud;         // kbit/s
-    if (isInt(p.bus.query)) can.query_ms = p.bus.query;   // CAN Query Sampling Rate
+  /* CAN messages as the lists of the file. */
+  function canLists(messages) {
+    const can = {}, send = messages.filter(m => m.kind === 'send'), receive = messages.filter(m => m.kind === 'receive');
     can.query = send.map(encodeCan);
     if (send.length) can.query_names = send.map(m => m.label); // only so the names survive an import; firmware ignores it
     can.broadcast = receive.map(encodeCan);
@@ -202,8 +201,18 @@
       ...(s.type === 'string' ? { len: s.len } : s.type === 'bool' ? { bit: s.bit } : { order: s.order, mul: s.mul, add: s.add }) })));
     const cloud = receive.filter(m => m.telemetry);
     if (cloud.length) can.telemetry = cloud.map(m => ({ from: encodeLabel(m.label), every_s: m.telemetry.every_s })); // a filter that is not listed is not sent on its own
-    const write = p.can.filter(m => m.kind === 'write');
-    if (write.length) can.write = write.map(m => ({ id: m.frame, name: m.label, frame: encodeCan(m) })); // sent only when a rule says so
+    const write = messages.filter(m => m.kind === 'write');
+    if (write.length) can.write = write.map(m => ({ id: m.frame, name: m.label, ...(isOff(m) ? { on: false } : {}), frame: encodeCan(m) })); // sent only when a rule says so
+    return can;
+  }
+
+  function toFile(p) {
+    const can = {}, off = canLists(p.can.filter(m => isOff(m) && m.kind !== 'write'));
+    if (isInt(p.bus.baud)) can.baud = p.bus.baud;         // kbit/s
+    if (isInt(p.bus.query)) can.query_ms = p.bus.query;   // CAN Query Sampling Rate
+    Object.assign(can, canLists(p.can.filter(m => !isOff(m) || m.kind === 'write')));
+    // The lists above are plain text that firmware uses as it is, so what is disabled has to be kept out of them
+    if (off.query.length || off.broadcast.length) can.disabled = Object.fromEntries(Object.entries(off).filter(([, list]) => list.length));
     const board = Object.fromEntries(Object.entries(ONBOARD).map(([k, o]) => [k, p.board[k].map(x => ({ pin: x.pin, name: x.name, ...(o.scale ? { mul: x.mul, add: x.add } : {}) }))]));
     return { schema: 1, name: p.name, modbus: p.modbus, can, board, rules: p.rules };
   }
@@ -291,6 +300,37 @@
     return list;
   }
 
+  /* The CAN messages in the "can" part of a file, or in its "disabled" part. */
+  function readCan(c, at, notes) {
+    const list = [];
+    for (const k of ['query', 'broadcast', 'signals', 'telemetry', 'write']) if (k in c && !Array.isArray(c[k])) throw new Error(`"${at}.${k}" must be a list.`);
+    for (const [kind, texts] of [['send', c.query], ['receive', c.broadcast]]) {
+      (texts || []).forEach((s, i) => {
+        const m = decodeCan(s, notes);
+        if (!m || m.kind !== kind) { notes.push(`Skipped CAN text "${s}": it is not a valid ${kind === 'send' ? 'Query Frame' : 'Broadcast Filter'}.`); return; }
+        const label = kind === 'send' && Array.isArray(c.query_names) && c.query_names[i];
+        if (typeof label === 'string' && label) m.label = label;
+        list.push(m);
+      });
+    }
+    for (const s of c.signals || []) {
+      const m = isObj(s) && list.find(x => x.kind === 'receive' && encodeLabel(x.label) === s.from);
+      if (!m) { notes.push(`Skipped CAN value "${s && s.name}": there is no Broadcast Filter called "${s && s.from}".`); continue; }
+      m.signals.push({ id: s.id, name: String(s.name || ''), byte: s.byte, type: s.type, order: s.order === 'little' ? 'little' : 'big',
+        mul: 'mul' in s ? s.mul : 1, add: 'add' in s ? s.add : 0, ...(s.type === 'string' ? { len: s.len } : s.type === 'bool' ? { bit: s.bit || 0 } : {}) });
+    }
+    for (const t of c.telemetry || []) {
+      const m = isObj(t) && list.find(x => x.kind === 'receive' && encodeLabel(x.label) === t.from);
+      if (m) m.telemetry = { every_s: t.every_s }; else notes.push(`Skipped CAN telemetry for "${t && t.from}": there is no Broadcast Filter with that tag.`);
+    }
+    for (const w of c.write || []) {
+      const m = isObj(w) && decodeCan(w.frame, notes);
+      if (!m || m.kind !== 'send') { notes.push(`Skipped Write Frame "${w && w.name}": it is not a valid CAN string.`); continue; }
+      list.push({ ...m, kind: 'write', frame: w.id, label: String(w.name || '') || defaultLabel('write', m.id), ...(isOff(w) ? { on: false } : {}) });
+    }
+    return list;
+  }
+
   /* Reads an IO Builder file, a unit's own config, a Modbus Builder config, or CAN tool strings.
    * Returns { project, what, notes } or throws an Error that can be shown as it is. */
   function importText(text, current) {
@@ -321,30 +361,10 @@
       if (isInt(c.query_ms)) p.bus.query = c.query_ms;
       p.name = typeof doc.name === 'string' && doc.name.trim() ? doc.name.trim() : 'Imported site';
       p.modbus = readModbus(doc.modbus || {});
-      for (const k of ['query', 'broadcast', 'signals', 'telemetry', 'write']) if (k in c && !Array.isArray(c[k])) throw new Error(`"can.${k}" must be a list.`);
-      for (const [kind, list] of [['send', c.query], ['receive', c.broadcast]]) {
-        (list || []).forEach((s, i) => {
-          const m = decodeCan(s, notes);
-          if (!m || m.kind !== kind) { notes.push(`Skipped CAN text "${s}": it is not a valid ${kind === 'send' ? 'Query Frame' : 'Broadcast Filter'}.`); return; }
-          const label = kind === 'send' && Array.isArray(c.query_names) && c.query_names[i];
-          if (typeof label === 'string' && label) m.label = label;
-          p.can.push(m);
-        });
-      }
-      for (const s of c.signals || []) {
-        const m = isObj(s) && p.can.find(x => x.kind === 'receive' && encodeLabel(x.label) === s.from);
-        if (!m) { notes.push(`Skipped CAN value "${s && s.name}": there is no Broadcast Filter called "${s && s.from}".`); continue; }
-        m.signals.push({ id: s.id, name: String(s.name || ''), byte: s.byte, type: s.type, order: s.order === 'little' ? 'little' : 'big',
-          mul: 'mul' in s ? s.mul : 1, add: 'add' in s ? s.add : 0, ...(s.type === 'string' ? { len: s.len } : s.type === 'bool' ? { bit: s.bit || 0 } : {}) });
-      }
-      for (const t of c.telemetry || []) {
-        const m = isObj(t) && p.can.find(x => x.kind === 'receive' && encodeLabel(x.label) === t.from);
-        if (m) m.telemetry = { every_s: t.every_s }; else notes.push(`Skipped CAN telemetry for "${t && t.from}": there is no Broadcast Filter with that tag.`);
-      }
-      for (const w of c.write || []) {
-        const m = isObj(w) && decodeCan(w.frame, notes);
-        if (!m || m.kind !== 'send') { notes.push(`Skipped Write Frame "${w && w.name}": it is not a valid CAN string.`); continue; }
-        p.can.push({ ...m, kind: 'write', frame: w.id, label: String(w.name || '') || defaultLabel('write', m.id) });
+      p.can = readCan(c, 'can', notes);
+      if ('disabled' in c) {
+        if (!isObj(c.disabled)) throw new Error('"can.disabled" must be an object.');
+        p.can.push(...readCan(c.disabled, 'can.disabled', notes).map(m => ({ ...m, on: false })));
       }
       withUids(p.can);
       if ('rules' in doc && (!Array.isArray(doc.rules) || doc.rules.some(r => !isObj(r) || !Array.isArray(r.when) || !Array.isArray(r.then)
@@ -353,13 +373,15 @@
       }
       p.rules = timePerLine(renamePins(doc.rules || []));
       p.board = readBoard(doc.board, p.rules);
+      stopRules(p, notes);
       const extra = Object.keys(doc).filter(k => !['schema', 'name', 'modbus', 'can', 'board', 'rules'].includes(k));
       if (extra.length) notes.push(`Left out, not part of the format: ${extra.join(', ')}.`);
       return { project: p, what: 'Imported the whole file', notes };
     }
 
     if (isObj(doc) && ('templates' in doc || 'devices' in doc)) {
-      return { project: { ...current, modbus: readModbus(doc) }, what: 'Imported the Modbus configuration. CAN and Rules were not changed', notes };
+      const p = { ...current, modbus: readModbus(doc), rules: current.rules }, stopped = stopRules(p, notes);
+      return { project: p, what: `Imported the Modbus configuration. CAN ${stopped ? 'was' : 'and Rules were'} not changed`, notes };
     }
     const unit = isObj(doc) && Object.values(KEYS).some(k => k in doc);
     if (isObj(doc) && !unit) throw new Error('This JSON has no "modbus", "can" or "rules" part, so there is nothing to import.');
@@ -404,15 +426,15 @@
         for (const key of keys) {
           if (seen.has(key) || !kind) continue;
           seen.add(key);
-          out.push({ fn: b.type, group: String(d.id), groupName: deviceName(d), id: key, name: p.modbus.keys[key] || `key ${key}`,
+          out.push({ fn: b.type, group: String(d.id), groupName: deviceName(d), id: key, name: p.modbus.keys[key] || `key ${key}`, off: isOff(d) && deviceName(d),
             onoff: kind.onoff, kind: kind.onoff ? 'onoff' : b.map[key][2] === 'string' ? 'text' : 'number', write: kind.write && b.map[key][2] !== 'string' ? b.type : null, wide: words(b.map[key][2]) > 1 });
         }
       }
     }
     for (const m of p.can) for (const s of m.signals) {
-      out.push({ fn: 'can', group: m.uid, groupName: m.label, id: String(s.id), name: s.name, onoff: s.type === 'bool', kind: s.type === 'bool' ? 'onoff' : s.type === 'string' ? 'text' : 'number', write: null });
+      out.push({ fn: 'can', group: m.uid, groupName: m.label, id: String(s.id), name: s.name, off: isOff(m) && m.label, onoff: s.type === 'bool', kind: s.type === 'bool' ? 'onoff' : s.type === 'string' ? 'text' : 'number', write: null });
     }
-    for (const m of p.can) if (m.kind === 'write') out.push({ fn: 'canframe', group: '', groupName: '', id: String(m.frame), name: m.label, onoff: false, write: 'canframe' });
+    for (const m of p.can) if (m.kind === 'write') out.push({ fn: 'canframe', group: '', groupName: '', id: String(m.frame), name: m.label, off: isOff(m) && m.label, onoff: false, write: 'canframe' });
     for (const [k, o] of Object.entries(ONBOARD)) for (const x of p.board[k]) {
       out.push({ fn: o.fn, group: '', groupName: '', id: x.pin, name: x.name, pin: x.pin, onoff: !o.scale, kind: o.scale ? 'number' : 'onoff', write: o.out ? 'do' : null });
     }
@@ -426,6 +448,26 @@
     if (x.src === 'can') return typeof x.signal === 'number' && list.find(q => q.fn === 'can' && q.id === String(x.signal));
     if (x.src === 'board') return typeof x.pin === 'string' && list.find(q => 'pin' in q && q.id === x.pin);
     return undefined;
+  }
+
+  /* The names of the disabled devices and CAN messages a rule uses. Such a rule cannot be on. */
+  function disabledIn(p, r, list = points(p)) {
+    const used = [...r.when, ...r.then, ...r.then.filter(t => t.do === 'can' && 'end_frame' in t).map(t => ({ do: 'can', frame: t.end_frame }))];
+    return [...new Set(used.map(x => findPoint(list, x)).map(q => q && q.off).filter(Boolean))];
+  }
+  const switchOff = r => { const { id, name, on, ...rest } = r; return { id, name, on: false, ...rest }; };
+
+  /* Switches off the rules of an imported project that use something disabled. Returns how many. */
+  function stopRules(p, notes) {
+    const list = points(p); let n = 0;
+    const rules = p.rules.map(r => {
+      const off = isOff(r) ? [] : disabledIn(p, r, list);
+      if (!off.length) return r;
+      n++; notes.push(`The rule "${r.name || r.id}" was disabled, because it uses something that is disabled: ${off.join(', ')}.`);
+      return switchOff(r);
+    });
+    if (n) p.rules = rules;
+    return n;
   }
 
   /* The reverse: the fields a rule line stores for a point. */
@@ -479,7 +521,7 @@
     // Modbus
     if (m.devices.length > LIMIT.dev) err('modbus', `There are ${m.devices.length} devices. The C library takes ${LIMIT.dev}.`);
     repeated(m.devices.map(d => d.id)).forEach(id => err('modbus', `Two devices have the ID ${id}.`));
-    repeated(m.devices.map(d => `slave ${d.slave} at ${d.host}:${d.port}`)).forEach(x => warn('modbus', `Two devices use ${x}.`));
+    repeated(m.devices.filter(d => !isOff(d)).map(d => `slave ${d.slave} at ${d.host}:${d.port}`)).forEach(x => warn('modbus', `Two devices use ${x}.`));
     for (const d of m.devices) {
       const n = deviceName(d);
       if (!isInt(d.id) || d.id < 0) err('modbus', `${n}: the ID must be a whole number.`);
@@ -521,9 +563,9 @@
     Object.values(m.keys).filter(n => String(n).length > LIMIT.name).forEach(n => warn('modbus', `The name ${n} is cut to ${LIMIT.name} characters in telemetry.`));
 
     // CAN
-    const receive = p.can.filter(x => x.kind === 'receive'), signals = receive.flatMap(x => x.signals), sent = p.can.filter(x => x.kind === 'send').length, writes = p.can.filter(x => x.kind === 'write');
+    const receive = p.can.filter(x => x.kind === 'receive'), signals = receive.flatMap(x => x.signals), kept = receive.filter(x => !isOff(x)).length, sent = p.can.filter(x => x.kind === 'send' && !isOff(x)).length, writes = p.can.filter(x => x.kind === 'write');
     if (sent > LIMIT.send) err('can', `There are ${sent} Query Frames. The ${BOARD.name} has room for ${LIMIT.send}.`);
-    if (receive.length > LIMIT.receive) err('can', `There are ${receive.length} Broadcast Filters. The ${BOARD.name} has room for ${LIMIT.receive}.`);
+    if (kept > LIMIT.receive) err('can', `There are ${kept} Broadcast Filters. The ${BOARD.name} has room for ${LIMIT.receive}.`);
     if (p.can.length && !p.bus.baud) warn('can', 'Choose the CAN speed. It must match the other units on the bus.');
     else if (p.bus.baud && !BAUDS.includes(p.bus.baud)) err('can', `${p.bus.baud} is not a usual CAN speed. Use ${BAUDS.join(', ')} kbit/s.`);
     if (sent && !isInt(p.bus.query)) warn('can', 'Set the CAN Query Sampling Rate.');
@@ -580,7 +622,8 @@
     if (p.rules.length > LIMIT.rule) err('rules', `There are ${p.rules.length} rules. The C library takes ${LIMIT.rule}.`);
     repeated(p.rules.map(r => r.id)).forEach(id => err('rules', `Two rules have the ID ${id}.`));
     p.rules.forEach(r => {
-      const n = r.name || `Rule ${r.id}`, refs = [];
+      const n = r.name || `Rule ${r.id}`, refs = [], off = isOff(r) ? [] : disabledIn(p, r, list);
+      if (off.length) err('rules', `${n}: is enabled, but uses something that is disabled: ${off.join(', ')}.`);
       const resolve = (x, what) => {
         const q = findPoint(list, x);
         if (!q) { err('rules', `${n}: ${what} is no longer in the ${{ can: 'CAN', board: 'Onboard I/O' }[x.src] || 'Modbus'} tab.`); return null; }
@@ -720,6 +763,6 @@
   ];
 
   const api = { BOARD, ONBOARD, readBoard, BAUDS, KEYS, LIMIT, BLOCKS, READ, WRITE, TYPES, CAN_TYPES, AGG, aggOf, BYTES, OPS, TEXT_OPS, noValue, words, signalSize, nextId, cleanName, deviceName, encodeLabel, encodeCan, decodeCan, defaultLabel, canStrings, canIdentity,
-    decodeSignal, empty, toFile, toDeviceConfig, renamePins, timePerLine, format, importText, points, findPoint, pointRef, describeRule, check, EXAMPLES };
+    decodeSignal, empty, toFile, toDeviceConfig, renamePins, timePerLine, format, importText, points, findPoint, pointRef, isOff, disabledIn, switchOff, describeRule, check, EXAMPLES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.IOB = api;
 })(this);

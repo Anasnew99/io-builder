@@ -17,6 +17,12 @@ It is plain HTML, CSS and JavaScript. There is nothing to install or build, and 
 
 Tick **Telemetry** on a Modbus device, or **Send to telemetry** on a CAN Broadcast Filter, to send its values to the cloud. Each has its own interval, 1 to 86400 seconds. A rule can also send telemetry at any moment.
 
+### Enabled and disabled
+
+Every Modbus device and every Query Frame, Broadcast Filter and Write Frame has an **Enabled** tick box. Disabling keeps the setup but stops the unit from using it.
+
+Disabling something that a rule uses disables the rule too, after asking. The rule can be enabled again only when everything it uses is enabled. It does not come back by itself.
+
 ### Rules
 
 A rule has one or more conditions and one or more actions. Each condition has its own time in seconds. For example:
@@ -91,6 +97,11 @@ The first one opens when nothing is saved in the browser yet. It is a script and
 ```
 
 `back` is the value the output returns to when the rule ends.
+
+Devices, CAN messages and rules are enabled unless the file says otherwise:
+
+- A disabled Modbus device, Write Frame or rule has `"on": false`.
+- Disabled Query Frames and Broadcast Filters are not in `query` and `broadcast`. They are in `"disabled": { "query": [], "broadcast": [] }` inside `can`, with their names, values and telemetry, so firmware never uses them by accident. A disabled rule may point at a value in there.
 
 Telemetry is off unless the file says otherwise:
 
