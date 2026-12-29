@@ -60,9 +60,14 @@
       + { devices: devicesView, templates: templatesView, names: namesView }[app.sub](m);
   }
 
+  /* The tick box that enables or disables a device or CAN message, and the look of its row. */
+  const dim = x => (B.isOff(x) ? ' class="disabled"' : '');
+  const enabledBox = (x, act, arg, name) => `<input type="checkbox" data-act-change="${act}" data-args="${esc(JSON.stringify([arg]))}"${B.isOff(x) ? '' : ' checked'} aria-label="Enable ${esc(name)}">`;
+
   function devicesView(m) {
     const tpl = Object.keys(m.templates).map(id => [id, 'Template ' + id]);
-    const rows = m.devices.map((d, i) => { const at = `doc.modbus.devices.${i}.`; return `<tr>
+    const rows = m.devices.map((d, i) => { const at = `doc.modbus.devices.${i}.`; return `<tr${dim(d)}>
+      <td>${enabledBox(d, 'deviceOn', i, B.deviceName(d))}</td>
       <td class="w70">${input(at + 'id', d.id, 'int', { 'data-lazy': true, 'aria-label': 'ID' })}</td>
       <td class="w70">${input(at + 'slave', d.slave, 'int', { 'aria-label': 'Slave ID' })}</td>
       <td class="w140">${input(at + 'host', d.host, 'text', { 'aria-label': 'Host' })}</td>
@@ -75,7 +80,7 @@
       <td class="acts">${button('Clone', 'cloneDevice', [i])} ${cross('deleteDevice', [i], 'Delete device')}</td></tr>`; }).join('');
     return `<div class="head"><p class="hint grow">Each device is one unit on the Modbus line. The slave ID is the unit's own number. The template says which values it has. Tick Telemetry to send those values to the cloud, once every interval.</p>
       <div class="right">${button('Add device', 'addDevice', [], 'primary')}</div></div>
-      <div class="panel scroll">${rows ? `<table style="min-width:960px"><thead><tr><th>ID</th><th>Slave ID</th><th>Host</th><th>Port</th><th>Model / label</th><th>Group</th><th>Template</th><th>Telemetry</th><th>Interval (s)</th><th class="acts"></th></tr></thead><tbody>${rows}</tbody></table>`
+      <div class="panel scroll">${rows ? `<table style="min-width:1030px"><thead><tr><th>Enabled</th><th>ID</th><th>Slave ID</th><th>Host</th><th>Port</th><th>Model / label</th><th>Group</th><th>Template</th><th>Telemetry</th><th>Interval (s)</th><th class="acts"></th></tr></thead><tbody>${rows}</tbody></table>`
         : '<div class="empty">No devices yet. Add a template first, then a device that uses it.</div>'}</div>`;
   }
 
@@ -128,8 +133,8 @@
   // ---------- CAN tab ----------
   function canView() {
     if (app.can) return canForm(app.can);
-    const table = (list, receive) => `<div class="panel scroll"><table style="min-width:720px"><thead><tr><th>Name</th><th>CAN ID</th><th>DLC</th><th>${receive ? 'State Separation' : 'Data Payload'}</th>${receive ? '<th>Values</th><th>Telemetry</th>' : ''}<th>CAN string</th><th></th></tr></thead><tbody>
-      ${list.map(m => { const s = B.encodeCan(m); return `<tr><td><b>${esc(m.label)}</b></td><td class="mono">${m.id}${m.ext ? ' <span class="hint">Extended</span>' : ''}</td><td>${m.dlc}</td>
+    const table = (list, receive) => `<div class="panel scroll"><table style="min-width:790px"><thead><tr><th>Enabled</th><th>Name</th><th>CAN ID</th><th>DLC</th><th>${receive ? 'State Separation' : 'Data Payload'}</th>${receive ? '<th>Values</th><th>Telemetry</th>' : ''}<th>CAN string</th><th></th></tr></thead><tbody>
+      ${list.map(m => { const s = B.encodeCan(m); return `<tr${dim(m)}><td class="w70">${enabledBox(m, 'canOn', m.uid, m.label)}</td><td><b>${esc(m.label)}</b></td><td class="mono">${m.id}${m.ext ? ' <span class="hint">Extended</span>' : ''}</td><td>${m.dlc}</td>
         <td class="mono">${receive ? Object.entries(m.match).map(([i, v]) => `B${i} = ${v}`).join(', ') || '<span class="hint">any data</span>' : m.rtr ? '<span class="hint">RTR Frame</span>' : m.data.slice(0, m.dlc).join(' ')}</td>
         ${receive ? `<td class="name">${m.signals.map(x => esc(x.name)).join(', ') || '<span class="hint">none</span>'}</td><td style="white-space:nowrap">${m.telemetry ? `every ${esc(m.telemetry.every_s)} s` : '<span class="hint">off</span>'}</td>` : ''}
         <td><button class="btn small quiet mono" data-act="copyText" data-args="${esc(JSON.stringify([s]))}" title="Copy">${esc(s)}</button></td>
@@ -185,7 +190,7 @@
   /* The message as it will be saved. */
   function draftCan(d) {
     const m = { uid: d.uid, kind: d.kind, id: d.id.padStart(d.ext ? 8 : 3, '0'), ext: d.ext, rtr: d.rtr, dlc: d.dlc, label: d.label.trim() || B.defaultLabel(d.kind, d.id.padStart(d.ext ? 8 : 3, '0')), data: d.data.map((v, i) => (i < d.dlc ? (v || '').padStart(2, '0') : '00')), match: {},
-      ...(d.kind === 'write' ? { frame: d.frame } : {}), ...(d.telemetry ? { telemetry: { every_s: num(d.telemetry.every_s) } } : {}),
+      ...(B.isOff(d) ? { on: false } : {}), ...(d.kind === 'write' ? { frame: d.frame } : {}), ...(d.telemetry ? { telemetry: { every_s: num(d.telemetry.every_s) } } : {}),
       signals: d.signals.map(s => ({ ...(s.type === 'string' ? { len: s.len } : s.type === 'bool' ? { bit: s.bit } : {}), id: s.id, name: B.cleanName(s.name), byte: s.byte, type: s.type, order: s.order, mul: s.type === 'string' || s.type === 'bool' ? 1 : num(s.mul), add: s.type === 'string' || s.type === 'bool' ? 0 : num(s.add) })) };
     for (const i in d.match) m.match[i] = m.data[i];
     return m;
@@ -227,19 +232,19 @@
   // ---------- Rules tab ----------
   function rulesView() {
     if (app.rule) return ruleForm(app.rule);
-    const rows = app.doc.rules.map((r, i) => { const d = B.describeRule(app.doc, r), c = r.on === false ? ' class="off"' : ''; return `<tr>
-      <td class="w70"><input type="checkbox" data-act-change="ruleOn" data-args="[${i}]"${r.on === false ? '' : ' checked'} aria-label="Switch ${esc(r.name)} on or off"></td>
-      <td${c}><b>${esc(r.name)}</b></td><td${c}>${esc(d.when)}</td><td${c}><span class="out">${esc(d.then)}</span></td>
+    const rows = app.doc.rules.map((r, i) => { const d = B.describeRule(app.doc, r), c = r.on === false ? ' class="off"' : '', off = B.disabledIn(app.doc, r); return `<tr>
+      <td class="w70"><input type="checkbox" data-act-change="ruleOn" data-args="[${i}]"${r.on === false ? '' : ' checked'}${off.length && B.isOff(r) ? ' disabled' : ''} aria-label="Enable ${esc(r.name)}"></td>
+      <td><span${c}><b>${esc(r.name)}</b></span>${off.length ? `<div class="needs">Enable ${esc(off.join(' and '))} first</div>` : ''}</td><td${c}>${esc(d.when)}</td><td${c}><span class="out">${esc(d.then)}</span></td>
       <td class="acts">${button('Edit', 'editRule', [i])} ${button('Duplicate', 'duplicateRule', [i])} ${cross('deleteRule', [i], 'Delete ' + r.name)}</td></tr>`; }).join('');
     return `<div class="head"><h2>Rules</h2><p class="hint grow">When an input meets a condition, do something.</p><div class="right">${button('Add rule', 'addRule', [], 'primary')}</div></div>
-      <div class="panel scroll">${rows ? `<table style="min-width:760px"><thead><tr><th>On</th><th>Name</th><th>When</th><th>Then</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      <div class="panel scroll">${rows ? `<table style="min-width:760px"><thead><tr><th>Enabled</th><th>Name</th><th>When</th><th>Then</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
         : '<div class="empty">No rules yet. Set up the Modbus or CAN values first, then add a rule.</div>'}</div>`;
   }
 
   /* The dropdowns of one line. Each choice narrows the next one. */
   function choices(line, write) {
     const list = B.points(app.doc).filter(q => (write ? q.write : q.fn) === line.fn && (!write || !q.wide));
-    const groups = [...new Map(list.filter(q => q.group).map(q => [q.group, q.groupName])).entries()];
+    const groups = [...new Map(list.filter(q => q.group).map(q => [q.group, q.groupName + (q.off ? ' (disabled)' : '')])).entries()];
     const grouped = !['di', 'ai', 'ow', 'do', 'send', 'canframe', ''].includes(line.fn);
     const names = list.filter(q => q.group === line.group || !grouped);
     return { list, groups, grouped, names, point: names.find(q => q.id === line.id) };
@@ -262,11 +267,13 @@
     const c = choices(line, write), what = line.fn === 'can' ? 'Broadcast Filter with values' : 'device with this type';
     return [`${select(at + 'fn', line.fn, (write ? B.WRITE : B.READ).map(f => [f.id, f.label]), { class: write ? 'out' : '', 'aria-label': write ? 'Write to' : 'Read from' })}`,
       `${!c.grouped ? '' : c.groups.length ? select(at + 'group', line.group, c.groups, { 'aria-label': 'Device' }) : `<span class="hint">No ${what}</span>`}`,
-      `${!c.grouped && line.fn && line.fn !== 'send' && !c.names.length ? `<span class="hint">${line.fn === 'canframe' ? 'No Write Frames in the CAN tab' : 'None in the Onboard I/O tab'}</span>` : line.fn === 'send' || !line.fn || (c.grouped && !line.group) ? '' : select(at + 'id', line.id, [...c.names.map(q => [q.id, q.name + (q.pin && q.pin !== q.name ? ` (${q.pin})` : '')]), ...(!write && c.names.length > 1 ? [['*', 'Choose several…']] : [])], { class: 'name', 'data-args': JSON.stringify(args), 'aria-label': 'Name' })}`];
+      `${!c.grouped && line.fn && line.fn !== 'send' && !c.names.length ? `<span class="hint">${line.fn === 'canframe' ? 'No Write Frames in the CAN tab' : 'None in the Onboard I/O tab'}</span>` : line.fn === 'send' || !line.fn || (c.grouped && !line.group) ? '' : select(at + 'id', line.id, [...c.names.map(q => [q.id, q.name + (q.pin && q.pin !== q.name ? ` (${q.pin})` : q.off && !c.grouped ? ' (disabled)' : '')]), ...(!write && c.names.length > 1 ? [['*', 'Choose several…']] : [])], { class: 'name', 'data-args': JSON.stringify(args), 'aria-label': 'Name' })}`];
   }
 
   const ONOFF = [['1', 'ON'], ['0', 'OFF']];
   function ruleForm(r) {
+    const ends = r.then.filter(t => t.fn === 'canframe' && t.end).map(t => choices({ ...t, id: t.end }, true).point);
+    const off = [...new Set([...r.when.map(w => choices(w).point), ...r.then.map(t => choices(t, true).point), ...ends].map(q => q && q.off).filter(Boolean))];
     const when = r.when.map((w, i) => {
       const at = `rule.when.${i}.`, q = choices(w).point, pick = lineSelects(at, w, false, [i]), last = w.agg === 'last', onoff = q && q.onoff && last, text = q && q.kind === 'text' && last, seconds = !last && B.AGG[w.agg].seconds;
       const f = B.AGG[w.agg], by = x => (x && typeof x === 'object' ? x[q.kind] : x); // some labels depend on the type of value
@@ -285,13 +292,14 @@
       const pick = lineSelects(at, t, true, [i]).map(x => `<td>${x}</td>`).join('');
       if (q && t.fn === 'canframe') return `<tr>${pick}
         <td>${input(at + 'every', t.every, 'draft', { inputmode: 'decimal', placeholder: 'once', 'aria-label': 'Repeat every, seconds', title: 'Repeat every so many seconds while the rule is true. Empty: once.' })}</td>
-        <td>${select(at + 'end', t.end, [['', 'Send nothing'], ...choices(t, true).names.map(x => [x.id, 'Send ' + x.name])], { 'aria-label': 'When it ends' })}</td>
+        <td>${select(at + 'end', t.end, [['', 'Send nothing'], ...choices(t, true).names.map(x => [x.id, `Send ${x.name}${x.off ? ' (disabled)' : ''}`])], { 'aria-label': 'When it ends' })}</td>
         <td>${cross('deleteThen', [i], 'Remove action')}</td></tr>`;
       return `<tr>${pick}
       <td class="w110">${!q ? (t.fn === 'send' ? '<span class="hint">values in this rule</span>' : '') : q.onoff ? select(at + 'value', t.value, ONOFF, { 'aria-label': 'Set to' }) : input(at + 'value', t.value, 'draft', { inputmode: 'decimal', placeholder: 'number', 'aria-label': 'Set to' })}</td>
       <td>${!q ? '' : q.onoff ? select(at + 'back', t.back, [['', 'Leave as it is'], ...ONOFF], { 'aria-label': 'When it ends' }) : input(at + 'back', t.back, 'draft', { inputmode: 'decimal', placeholder: 'leave as it is', 'aria-label': 'When it ends' })}</td>
       <td>${cross('deleteThen', [i], 'Remove action')}</td></tr>`; }).join('');
     return `<div class="head"><h2>${r.isNew ? 'Add rule' : 'Edit rule'}</h2><div class="right">${button('Cancel', 'cancelRule', [], '')}${button('Save', 'saveRule', [], 'primary')}</div></div>${errorBox()}
+      ${off.length ? `<p class="note" style="margin:0 0 14px">This rule uses something that is disabled: ${esc(off.join(', '))}. It will be saved as disabled.</p>` : ''}
       <div class="panel">
         <div class="form-row"><label class="lead" for="ruleName">Name</label><div class="w260">${input('rule.name', r.name, 'draft', { id: 'ruleName', placeholder: 'Door open too long', maxlength: 60 })}</div></div>
         <div class="form-row"><div class="lead">When</div><div><div class="inline">${select('rule.match', r.match, [['all', 'all'], ['any', 'any']], { 'aria-label': 'All or any' })} of these are true</div>
@@ -365,6 +373,7 @@
     });
     if (!out.when.length) errors.push('Add at least one line under When.');
     if (!out.then.length) errors.push('Add at least one action under Then.');
+    if (!errors.length && B.disabledIn(app.doc, out).length) out.on = false;
     if (!errors.length) errors.push(...B.check({ ...app.doc, rules: [out] }).filter(x => x.tab === 'rules' && x.level === 'error').map(x => x.text));
     return { out, errors };
   }
@@ -553,8 +562,34 @@
     deviceTelemetry(el, i) { const d = app.doc.modbus.devices[i]; if (el.checked) d.telemetry = { every_s: TELEMETRY_S }; else delete d.telemetry; render(); },
     canTelemetry(el) { if (el.checked) app.can.telemetry = { every_s: String(TELEMETRY_S) }; else delete app.can.telemetry; render(); },
     canRtr(el) { app.can.rtr = el.checked; render(); },
-    ruleOn(el, i) { const r = app.doc.rules[i]; if (el.checked) delete r.on; else r.on = false; app.doc.rules[i] = orderRule(r); render(); }
+    deviceOn(el, i) { const d = app.doc.modbus.devices[i]; enable(d, el.checked, B.deviceName(d)); },
+    canOn(el, uid) { const m = app.doc.can.find(x => x.uid === uid); enable(m, el.checked, m.label); },
+    ruleOn(el, i) { const r = app.doc.rules[i], off = B.disabledIn(app.doc, r); if (el.checked && off.length) { render(); toast(`Enable ${off.join(' and ')} first.`); return; } if (el.checked) delete r.on; else r.on = false; app.doc.rules[i] = orderRule(r); render(); }
   };
+  /* Enables or disables a device or CAN message. Rules that use it are disabled with it, after asking.
+   * They stay disabled when it comes back: the user decides which ones to start again. */
+  function enable(x, on, name) {
+    const uses = () => { const list = B.points(app.doc); return r => B.disabledIn(app.doc, r, list).includes(name); };
+    if (on) {
+      const waiting = app.doc.rules.filter(uses());
+      delete x.on; render();
+      const free = waiting.filter(r => !B.disabledIn(app.doc, r).length).map(r => r.name);
+      toast(`Enabled ${name}.${free.length ? ` You can now enable ${free.join(', ')} in the Rules tab.` : ''}`);
+      return;
+    }
+    x.on = false;
+    const stop = app.doc.rules.filter(r => !B.isOff(r)).filter(uses());
+    if (!stop.length) { render(); return; }
+    delete x.on; render(); // stays enabled until the user agrees
+    const many = stop.length > 1;
+    dialog(`Disable ${name}?`, `<p>${many ? `${stop.length} rules use it and will be disabled too:` : 'A rule uses it and will be disabled too:'}</p><ul>${stop.map(r => `<li>${esc(r.name)}</li>`).join('')}</ul>
+      <p style="margin-top:10px">You can enable ${many ? 'these rules' : 'this rule'} again only after ${esc(name)} is enabled.</p>`, many ? 'Disable all' : 'Disable both', () => {
+      x.on = false;
+      app.doc.rules = app.doc.rules.map(r => (stop.includes(r) ? B.switchOff(r) : r));
+      if (app.rule && stop.some(r => r.id === app.rule.id)) app.rule.on = false;
+      render();
+    });
+  }
   const orderRule = r => { const { id, name, on, ...rest } = r; return on === undefined ? { id, name, ...rest } : { id, name, on, ...rest }; };
 
   // ---------- Buttons ----------
@@ -763,12 +798,13 @@
     deleteThen(i) { app.rule.then.splice(i, 1); render(); },
     cancelRule() { app.rule = null; app.errors = []; render(); },
     saveRule() {
-      const { out, errors } = closeRule();
+      const closed = closeRule(), errors = closed.errors, wasOn = app.rule.on !== false;
+      const out = B.isOff(closed.out) ? B.switchOff(closed.out) : closed.out;
       app.errors = errors;
       if (errors.length) { render(); window.scrollTo(0, 0); return; }
       const i = app.doc.rules.findIndex(r => r.id === out.id);
       if (app.rule.isNew || i < 0) app.doc.rules.push(out); else app.doc.rules[i] = out;
-      app.rule = null; render(); toast(`Saved ${out.name}.`);
+      app.rule = null; render(); toast(`Saved ${out.name}.${wasOn && B.isOff(out) ? ` It is disabled, because it uses something that is disabled: ${B.disabledIn(app.doc, out).join(', ')}.` : ''}`);
     }
   };
   const nextSignalId = () => B.nextId(app.doc.can.flatMap(m => m.signals.map(s => s.id)));
