@@ -27,11 +27,13 @@
         <h2>JSON preview</h2>
         <select id="part" aria-label="Part to show">
           <option value="all">Whole file</option>
+          <option value="connections">Connections only</option>
+          <option value="device">Device only</option>
           <option value="modbus">Modbus only</option>
           <option value="can">CAN only</option>
           <option value="board">Onboard I/O only</option>
           <option value="rules">Rules only</option>
-          <option value="device">Device config (keys 31 to 34)</option>
+          <option value="power">Power only</option>
           <option value="js">CAN strings, JS Array</option>
           <option value="c">CAN strings, C Header</option>
           <option value="raw">CAN strings, Raw Lines</option>
@@ -40,7 +42,7 @@
         <button class="btn small" data-act="downloadPart">Download</button>
         <button class="btn small quiet" data-act="preview" aria-label="Close preview">✕</button>
       </div>
-      <p id="partNote" class="hint" hidden>For the CAN lists in the dashboard. CAN values, telemetry intervals, Onboard I/O, rules and Modbus are not in here, because the firmware has no keys for them yet.</p>
+      <p id="partNote" class="hint" hidden>Passwords are shown as dots here. Copy, Download and Export JSON contain the real ones.</p>
       <p id="unsaved" class="note" role="status" hidden></p>
       <div id="problems"></div>
       <pre id="json" tabindex="0"></pre>
@@ -50,6 +52,7 @@
   <dialog id="dialog"></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
 
+  <script src="params.js"></script>
   <script src="core.js"></script>
   <script src="examples.local.js"></script> <!-- optional: your own examples, see README -->
   <script src="app.js"></script>

@@ -8,10 +8,15 @@ It is plain HTML, CSS and JavaScript. There is nothing to install or build, and 
 
 | Tab | What you set up |
 |---|---|
+| **Connections** | SIM card (APN) and up to two MQTT servers |
+| **Device** | Sending intervals, firmware updates, and how the unit knows about ignition and motion |
 | **Modbus** | Devices, templates and value names: coils, input status, holding registers and input registers |
 | **CAN** | Query Frames (messages that ask for data), Broadcast Filters (messages to keep, and the values inside them) and Write Frames (commands a rule can send) |
 | **Onboard I/O** | The unit's own pins: digital, analog and 1-wire inputs, and digital outputs |
 | **Rules** | When an input meets a condition, do something |
+| **Power** | Efficiency mode and deepsleep mode |
+
+The CAN tab also has the CAN on/off setting and the immobilizer commands.
 
 ### Telemetry
 
@@ -22,6 +27,13 @@ Tick **Telemetry** on a Modbus device, or **Send to telemetry** on a CAN Broadca
 Every Modbus device and every Query Frame, Broadcast Filter and Write Frame has an **Enabled** tick box. Disabling keeps the setup but stops the unit from using it.
 
 Disabling something that a rule uses disables the rule too, after asking. The rule can be enabled again only when everything it uses is enabled. It does not come back by itself.
+
+### Settings of the unit
+
+The fields in Connections, Device and Power can stay empty. Only what is filled in is exported, so the unit keeps its own value for the rest.
+
+- `{imei}` in a client ID, username or topic stands for the IMEI of the unit, so one setup can be used for many units. Whatever sends the setup to the unit has to replace it.
+- Passwords are dots on the screen, but **the exported file contains the real ones**, because the unit needs them. The browser forgets them when the tab is closed.
 
 ### Rules
 
@@ -108,6 +120,18 @@ Telemetry is off unless the file says otherwise:
 - A Modbus device that is sent has `"telemetry": { "every_s": 60 }`.
 - CAN has a list, `"telemetry": [{ "from": "BMS_Temps", "every_s": 60 }]`, inside `can`. `from` is the tag of the Broadcast Filter.
 
+Settings of the unit are in `connections`, `device`, `power` and `can`, each under its own name. Parts without any setting are left out:
+
+```json
+{
+  "connections": { "mqtt_url": "mqtt.example.com", "mqtt_port": 1883, "mqtt_command_topic": "/track/{imei}/command" },
+  "device": { "motion_interval": 10000, "motion_source": 1, "motion_gps_speed": 4 },
+  "power": { "efficiency_enabled": true, "efficiency_exit": 12 }
+}
+```
+
+All names, types and hints are in `params.js`.
+
 ## Files
 
 | File | Contents |
@@ -115,6 +139,7 @@ Telemetry is off unless the file says otherwise:
 | `index.html` | The page |
 | `app.js` | The screens |
 | `core.js` | File format, import, export and checks. It has no screen code, so it also runs in Node |
+| `params.js` | The settings of the unit: names, types, hints and checks |
 | `style.css` | Styles |
 
 ## Status and next plan
