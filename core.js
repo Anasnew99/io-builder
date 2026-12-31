@@ -2,6 +2,7 @@
  * No screen code in here, so it can also be run and tested with Node. */
 (function (root) {
   'use strict';
+  const P = typeof module !== 'undefined' && module.exports ? require('./params.js') : root.IOB_PARAMS;
 
   // ---------- Things that depend on the board or the C library ----------
   // Pins in the unit's parameter list. It has no 1-wire input.
@@ -189,7 +190,7 @@
   }
 
   // ---------- The project being edited, and the file it becomes ----------
-  const empty = () => ({ name: 'New site', modbus: { keys: {}, templates: {}, devices: [] }, bus: {}, can: [], board: newBoard(), rules: [] });
+  const empty = () => ({ name: 'New site', modbus: { keys: {}, templates: {}, devices: [] }, bus: {}, can: [], board: newBoard(), rules: [], params: P.empty() });
 
   /* CAN messages as the lists of the file. */
   function canLists(messages) {
@@ -206,18 +207,32 @@
     return can;
   }
 
+  /* The parameters of one section that are filled in, in the order of the list. The rest is left out, so the unit keeps what it has. */
+  function filledIn(p, section) {
+    const values = (p.params || {})[section] || {};
+    return Object.fromEntries(P.PARAMS.filter(d => d.section === section && values[d.name] !== undefined).map(d => [d.name, values[d.name]]));
+  }
+
   function toFile(p) {
-    const can = {}, off = canLists(p.can.filter(m => isOff(m) && m.kind !== 'write'));
+    const can = filledIn(p, 'can'), off = canLists(p.can.filter(m => isOff(m) && m.kind !== 'write'));
     if (isInt(p.bus.baud)) can.baud = p.bus.baud;         // kbit/s
     if (isInt(p.bus.query)) can.query_ms = p.bus.query;   // CAN Query Sampling Rate
     Object.assign(can, canLists(p.can.filter(m => !isOff(m) || m.kind === 'write')));
     // The lists above are plain text that firmware uses as it is, so what is disabled has to be kept out of them
     if (off.query.length || off.broadcast.length) can.disabled = Object.fromEntries(Object.entries(off).filter(([, list]) => list.length));
     const board = Object.fromEntries(Object.entries(ONBOARD).map(([k, o]) => [k, p.board[k].map(x => ({ pin: x.pin, name: x.name, ...(o.scale ? { mul: x.mul, add: x.add } : {}) }))]));
-    return { schema: 1, name: p.name, modbus: p.modbus, can, board, rules: p.rules };
+    const own = Object.fromEntries(['connections', 'device', 'power'].map(k => [k, filledIn(p, k)]).filter(([, v]) => Object.keys(v).length));
+    return { schema: 1, name: p.name, ...own, modbus: p.modbus, can, board, rules: p.rules };
   }
 
-  /* The part the unit's firmware has numbered keys for today. */
+  /* A copy of a file for the screen, with dots in place of the passwords. */
+  function hideSecrets(file) {
+    const out = JSON.parse(JSON.stringify(file));
+    for (const d of P.PARAMS) if (d.secret && out[d.section] && out[d.section][d.name]) out[d.section][d.name] = '••••••';
+    return out;
+  }
+
+  /* The CAN part as the numbered config of units with the older firmware. Import reads the same. */
   function toDeviceConfig(p) {
     const c = toFile(p).can, out = {};
     if ('baud' in c) out[KEYS.baud] = c.baud;
@@ -279,6 +294,26 @@
   }
 
   // ---------- Import ----------
+  /* The parameters in a file. What cannot be shown in the form is left out and noted. The rest is checked later, like anything typed. */
+  function readParams(doc, notes) {
+    const out = P.empty();
+    for (const section of P.SECTIONS) {
+      const src = doc[section];
+      if (src === undefined) continue;
+      if (!isObj(src)) throw new Error(`"${section}" must be an object.`);
+      const known = P.PARAMS.filter(d => d.section === section);
+      for (const d of known) {
+        const v = src[d.name];
+        if (v === undefined || v === null || v === '') continue;
+        const list = d.type === 'filters' || d.type === 'frames';
+        if (list ? !Array.isArray(v) || v.some(x => !isObj(x)) : typeof v === 'object') { notes.push(`Skipped "${section}.${d.name}": it is not in the right form.`); continue; }
+        if (!list || v.length) out[section][d.name] = JSON.parse(JSON.stringify(v));
+      }
+      if (section !== 'can') Object.keys(src).filter(k => !known.some(d => d.name === k)).forEach(k => notes.push(`Left out "${section}.${k}": IO Builder has no such parameter.`));
+    }
+    return out;
+  }
+
   function readModbus(src) {
     const m = { ...src, keys: src.keys || {}, templates: src.templates || {}, devices: src.devices || [] };
     if (!isObj(m.keys) || !isObj(m.templates) || !Array.isArray(m.devices)) throw new Error('The Modbus part is not in the Modbus Builder format.');
@@ -347,7 +382,7 @@
       if (text[0] === '{') throw new Error('This is not valid JSON: ' + e.message);
     }
 
-    if (isObj(doc) && ('modbus' in doc || 'can' in doc || 'rules' in doc)) {
+    if (isObj(doc) && ['modbus', 'rules', ...P.SECTIONS].some(k => k in doc)) {
       if ('schema' in doc && doc.schema !== 1) throw new Error(`This file uses format ${doc.schema}. This version of IO Builder reads format 1.`);
       for (const k of ['modbus', 'can']) if (k in doc && !isObj(doc[k])) throw new Error(`"${k}" must be an object.`);
       const p = empty(), c = { ...doc.can };
@@ -360,6 +395,7 @@
       if (isInt(c.baud)) p.bus.baud = c.baud;
       if (isInt(c.query_ms)) p.bus.query = c.query_ms;
       p.name = typeof doc.name === 'string' && doc.name.trim() ? doc.name.trim() : 'Imported site';
+      p.params = readParams(doc, notes);
       p.modbus = readModbus(doc.modbus || {});
       p.can = readCan(c, 'can', notes);
       if ('disabled' in c) {
@@ -374,7 +410,7 @@
       p.rules = timePerLine(renamePins(doc.rules || []));
       p.board = readBoard(doc.board, p.rules);
       stopRules(p, notes);
-      const extra = Object.keys(doc).filter(k => !['schema', 'name', 'modbus', 'can', 'board', 'rules'].includes(k));
+      const extra = Object.keys(doc).filter(k => !['schema', 'name', 'modbus', 'board', 'rules', ...P.SECTIONS].includes(k));
       if (extra.length) notes.push(`Left out, not part of the format: ${extra.join(', ')}.`);
       return { project: p, what: 'Imported the whole file', notes };
     }
@@ -384,7 +420,7 @@
       return { project: p, what: `Imported the Modbus configuration. CAN ${stopped ? 'was' : 'and Rules were'} not changed`, notes };
     }
     const unit = isObj(doc) && Object.values(KEYS).some(k => k in doc);
-    if (isObj(doc) && !unit) throw new Error('This JSON has no "modbus", "can" or "rules" part, so there is nothing to import.');
+    if (isObj(doc) && !unit) throw new Error('This JSON has no part that IO Builder knows, such as "modbus", "can" or "connections", so there is nothing to import.');
 
     // CAN tool output: a JSON list, a JS or C array with comments, or one string per line
     let items = []; const bus = { ...current.bus };
@@ -601,6 +637,15 @@
     repeated(signals.map(s => s.id)).forEach(id => err('can', `Two CAN values have the ID ${id}.`));
     repeated(signals.map(s => s.name).filter(Boolean)).forEach(n => warn('can', `Two CAN values are called ${n}, so telemetry cannot tell them apart.`));
 
+    // Parameters
+    for (const d of P.PARAMS) {
+      const values = (p.params || {})[d.section] || {}, v = values[d.name];
+      if (v === undefined) continue;
+      P.problems(d, v).forEach(t => err(d.section, t));
+      if (d.type === 'pin' && typeof v === 'string' && !p.board[d.from].some(x => x.pin === v)) err(d.section, `${d.group}, ${d.label}: ${v} is no longer a ${ONBOARD[d.from].label} in the Onboard I/O tab.`);
+      if (P.unused(d, values)) warn(d.section, `${d.label} is filled in, but the chosen ${P.PARAMS.find(x => x.section === d.section && x.name === d.only[0]).label} does not use it.`);
+    }
+
     // Onboard I/O
     const onboard = Object.entries(ONBOARD).flatMap(([k, o]) => p.board[k].map(x => ({ ...x, k, o })));
     repeated(onboard.map(x => x.pin).filter(Boolean)).forEach(pin => err('board', `The pin ${pin} is listed twice.`));
@@ -762,7 +807,7 @@
     { id: 'cold-room', label: 'Cold room: doors, temperature, mains and battery (Modbus and CAN)', make: coldRoom }
   ];
 
-  const api = { BOARD, ONBOARD, readBoard, BAUDS, KEYS, LIMIT, BLOCKS, READ, WRITE, TYPES, CAN_TYPES, AGG, aggOf, BYTES, OPS, TEXT_OPS, noValue, words, signalSize, nextId, cleanName, deviceName, encodeLabel, encodeCan, decodeCan, defaultLabel, canStrings, canIdentity,
-    decodeSignal, empty, toFile, toDeviceConfig, renamePins, timePerLine, format, importText, points, findPoint, pointRef, isOff, disabledIn, switchOff, describeRule, check, EXAMPLES };
+  const api = { P, BOARD, ONBOARD, readBoard, BAUDS, KEYS, LIMIT, BLOCKS, READ, WRITE, TYPES, CAN_TYPES, AGG, aggOf, BYTES, OPS, TEXT_OPS, noValue, words, signalSize, nextId, cleanName, deviceName, encodeLabel, encodeCan, decodeCan, defaultLabel, canStrings, canIdentity,
+    decodeSignal, empty, toFile, hideSecrets, toDeviceConfig, renamePins, timePerLine, format, importText, points, findPoint, pointRef, isOff, disabledIn, switchOff, describeRule, check, EXAMPLES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.IOB = api;
 })(this);

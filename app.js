@@ -1,13 +1,13 @@
 /* IO Builder screens. The project being edited is `app.doc`; the CAN and rule forms edit a copy until Save. */
 (function () {
   'use strict';
-  const B = window.IOB, STORE = 'io_builder_v1';
+  const B = window.IOB, P = B.P, STORE = 'io_builder_v1';
   const $ = id => document.getElementById(id);
   const copy = x => JSON.parse(JSON.stringify(x));
   const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = s => (String(s).trim() === '' ? NaN : Number(s));
 
-  const app = { doc: null, tab: 'modbus', sub: 'devices', open: window.innerWidth >= 1400, part: 'all', can: null, rule: null, errors: [] };
+  const app = { doc: null, tab: 'modbus', sub: 'devices', open: window.innerWidth >= 1400, part: 'all', can: null, rule: null, errors: [], shown: {}, lost: [] };
 
   // ---------- Examples kept on this computer only ----------
   // examples.local.js is optional and not in the repository. It is a script, because a page opened from a file cannot read a .json file.
@@ -23,14 +23,29 @@
     try {
       const s = JSON.parse(localStorage.getItem(STORE));
       if (s && s.doc && s.doc.modbus && Array.isArray(s.doc.can) && Array.isArray(s.doc.rules)) {
-        app.doc = s.doc; app.doc.bus = app.doc.bus || {}; B.timePerLine(B.renamePins(app.doc.rules)); app.doc.board = B.readBoard(app.doc.board, app.doc.rules); if (typeof s.open === 'boolean') app.open = s.open; return;
+        app.doc = s.doc; app.doc.bus = app.doc.bus || {}; B.timePerLine(B.renamePins(app.doc.rules)); app.doc.board = B.readBoard(app.doc.board, app.doc.rules); if (typeof s.open === 'boolean') app.open = s.open; loadParams(s.lost); return;
       }
     } catch (e) { /* nothing usable is stored */ }
     app.doc = B.EXAMPLES[0].make();
   }
+  /* Passwords are kept only until the browser tab is closed. `lost` names the ones that were filled in before, so the user can be told. */
+  const SECRETS = P.PARAMS.filter(d => d.secret), idOf = d => `${d.section}.${d.name}`;
+  function loadParams(before) {
+    const kept = P.empty(), old = app.doc.params || {};
+    for (const k of P.SECTIONS) Object.assign(kept[k], old[k]);
+    let secrets = {}; try { secrets = JSON.parse(sessionStorage.getItem(STORE)) || {}; } catch (e) { /* none are stored */ }
+    for (const d of SECRETS) if (secrets[idOf(d)]) kept[d.section][d.name] = secrets[idOf(d)];
+    app.doc.params = kept;
+    app.lost = SECRETS.map(idOf).filter(id => Array.isArray(before) && before.includes(id));
+  }
+  const lost = () => SECRETS.filter(d => app.lost.includes(idOf(d)) && app.doc.params[d.section][d.name] === undefined);
+
   let storeWarned = false;
   function store() {
-    try { localStorage.setItem(STORE, JSON.stringify({ doc: app.doc, open: app.open })); }
+    const doc = copy(app.doc), secrets = {};
+    for (const d of SECRETS) { const v = doc.params[d.section][d.name]; if (v !== undefined) secrets[idOf(d)] = v; delete doc.params[d.section][d.name]; }
+    try { sessionStorage.setItem(STORE, JSON.stringify(secrets)); } catch (e) { /* they are asked for again */ }
+    try { localStorage.setItem(STORE, JSON.stringify({ doc, open: app.open, lost: [...Object.keys(secrets), ...lost().map(idOf)] })); }
     catch (e) { if (!storeWarned) { storeWarned = true; toast('This browser cannot save your work. Export the JSON before you close the page.'); } }
   }
 
@@ -141,7 +156,8 @@
         <td class="acts">${button('Edit', 'editCan', [m.uid])} ${button('Duplicate', 'duplicateCan', [m.uid])} ${cross('deleteCan', [m.uid], 'Delete ' + m.label)}</td></tr>`; }).join('')}</tbody></table></div>`;
     const receive = app.doc.can.filter(m => m.kind === 'receive'), send = app.doc.can.filter(m => m.kind === 'send'), write = app.doc.can.filter(m => m.kind === 'write');
     const bus = app.doc.bus;
-    return `<div class="panel fields">${field('CAN speed (kbit/s)', select('doc.bus.baud', bus.baud, B.BAUDS.map(n => [n, n]), { 'data-t': 'int' }), 'w140')}
+    return `<div class="panel fields">${field('CAN Enable', paramControl(param('can', 'enabled'), app.doc.params.can.enabled), 'w110')}
+        ${field('CAN speed (kbit/s)', select('doc.bus.baud', bus.baud, B.BAUDS.map(n => [n, n]), { 'data-t': 'int' }), 'w140')}
         ${field('CAN Query Sampling Rate (ms)', input('doc.bus.query', bus.query, 'int', { placeholder: '1000' }), 'w200')}
         <span class="hint" style="padding-bottom:6px">Every unit on the bus must use the same speed.</span></div>
       <div class="head"><h2>Query Frames (${send.length})</h2><p class="hint grow">Messages this unit sends to ask for data. Only needed when a device stays silent until asked.</p><div class="right">${button('Add Query Frame', 'addCan', ['send'], 'primary')}</div></div>
@@ -149,7 +165,9 @@
       <div class="head" style="margin-top:26px"><h2>Broadcast Filters (${receive.length})</h2><p class="hint grow">Which incoming messages this unit keeps, including the answers to queries. List the values inside a message to use them in a rule.</p><div class="right">${button('Add Broadcast Filter', 'addCan', ['receive'], 'primary')}</div></div>
       ${receive.length ? table(receive, true) : '<div class="panel empty">No Broadcast Filters yet.</div>'}
       <div class="head" style="margin-top:26px"><h2>Write Frames (${write.length})</h2><p class="hint grow">Commands for other units, for example fan on. Sent only when a rule says so, never on their own.</p><div class="right">${button('Add Write Frame', 'addCan', ['write'], 'primary')}</div></div>
-      ${write.length ? table(write, false) : '<div class="panel empty">No Write Frames yet.</div>'}`;
+      ${write.length ? table(write, false) : '<div class="panel empty">No Write Frames yet.</div>'}
+      <div class="head" style="margin-top:26px"><h2>Immobilizer</h2><p class="hint grow">Take the ID and data from the maker's CAN document. On a vehicle, a wrong command can affect the motor or the brakes.</p></div>
+      <div class="panel">${['immobilize', 'mobilize'].map(n => paramRow(param('can', n))).join('')}</div>`;
   }
 
   const KIND = { receive: 'Broadcast Filter', send: 'Query Frame', write: 'Write Frame' };
@@ -212,14 +230,14 @@
   function boardView() {
     const part = (k, hint) => {
       const o = B.ONBOARD[k], rows = app.doc.board[k].map((x, i) => {
-        const at = `doc.board.${k}.${i}.`, used = ruleNames(r => r.src === 'board' && r.pin === x.pin);
+        const at = `doc.board.${k}.${i}.`, used = pinUses(x.pin);
         return `<tr><td class="w140">${input(at + 'pin', x.pin, 'name', { class: 'mono', 'data-lazy': true, maxlength: 11, 'aria-label': 'Pin' })}</td>
           <td>${input(at + 'name', x.name, 'name', { class: o.out ? 'out' : 'name', 'data-lazy': true, 'aria-label': 'Name' })}</td>
           ${o.scale ? `<td class="w110">${input(at + 'mul', x.mul, 'num', { 'aria-label': 'Multiplier' })}</td><td class="w110">${input(at + 'add', x.add, 'num', { 'aria-label': 'Add' })}</td>` : ''}
           <td class="hint">${used ? esc(used) : 'Not used'}</td><td class="acts">${cross('deleteOnboard', [k, i], 'Delete ' + x.name)}</td></tr>`;
       }).join('');
       return `<div class="panel"><div class="head"><h3>${o.label}</h3><p class="hint grow">${hint}</p><div class="right">${button('Add ' + o.label, 'addOnboard', [k])}</div></div>
-        ${rows ? `<div class="scroll"><table style="min-width:560px"><thead><tr><th>Pin</th><th>Name</th>${o.scale ? '<th>Multiplier</th><th>Add</th>' : ''}<th>Used in rules</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="hint">None yet.</p>'}</div>`;
+        ${rows ? `<div class="scroll"><table style="min-width:560px"><thead><tr><th>Pin</th><th>Name</th>${o.scale ? '<th>Multiplier</th><th>Add</th>' : ''}<th>Used in</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="hint">None yet.</p>'}</div>`;
     };
     return `<div class="head"><h2>Inputs</h2><p class="hint grow">What is wired to the unit itself. The names here appear in the Rules tab.</p></div>
       ${part('digital_in', 'ON or OFF, for example a door switch.')}
@@ -227,6 +245,73 @@
       ${part('one_wire_in', `A 1-wire sensor, for example temperature. Real value = reading × multiplier + add. The ${B.BOARD.name} parameter list has no 1-wire pin, so ask the hardware team for its name.`)}
       <div class="head" style="margin-top:26px"><h2>Outputs</h2></div>
       ${part('digital_out', 'Switched ON or OFF by a rule, for example a hooter.')}`;
+  }
+
+  // ---------- Parameters: the Connections, Device and Power tabs, and some of the CAN tab ----------
+  const HEADS = {
+    connections: 'How the unit reaches the cloud: its SIM card and its MQTT servers.',
+    device: 'How often the unit sends, how it updates itself, and how it knows about ignition and motion.',
+    power: 'When the unit saves power, and for how long.'
+  };
+  /* The parameters that point at a pin of the Onboard I/O tab. */
+  const pinParams = pin => P.PARAMS.filter(d => d.type === 'pin' && app.doc.params[d.section][d.name] === pin);
+  const paramAt = d => `doc.params.${d.section}.${d.name}`;
+  const param = (section, name) => P.PARAMS.find(d => d.section === section && d.name === name);
+  const NOT_SET = ['', 'Not set'];
+
+  function paramsView(section) {
+    const list = P.PARAMS.filter(d => d.section === section);
+    return `<div class="head"><p class="hint grow">${HEADS[section]} Leave a field empty to keep what the unit already has. Only filled-in fields are exported.</p></div>`
+      + [...new Set(list.map(d => d.group))].map(g => `<section class="panel"><h2>${esc(g)}</h2>${list.filter(d => d.group === g && P.visible(d, app.doc.params[section])).map(paramRow).join('')}</section>`).join('');
+  }
+
+  function paramRow(d) {
+    const values = app.doc.params[d.section], v = values[d.name];
+    const notes = esc(d.hint || '')
+      + (P.unused(d, values) ? ' <span class="alert">Not used by the source chosen above.</span>' : '')
+      + (lost().includes(d) ? ' <span class="alert">This was filled in before. Passwords are forgotten when the browser tab is closed, so enter it again.</span>' : '');
+    if (d.type === 'filters' || d.type === 'frames') return `<div class="param wide"><div class="head"><h3>${esc(d.label)}</h3><p class="hint grow">${notes}</p><div class="right">${listButton(d, v)}</div></div>${paramList(d, v)}</div>`;
+    return `<div class="param"><div class="lead">${esc(d.label)}</div><div class="ctl">${paramControl(d, v)}</div><p class="hint">${notes}</p></div>`;
+  }
+
+  function paramControl(d, v) {
+    const at = paramAt(d), more = { 'aria-label': d.label + (d.unit ? `, ${d.unit}` : '') };
+    if (d.type === 'choice') return select(at, v === undefined ? '' : v, [NOT_SET, ...d.options], { ...more, 'data-t': 'oint' });
+    if (d.type === 'pin') return select(at, v === undefined ? '' : v, [NOT_SET, ...app.doc.board[d.from].map(x => [x.pin, x.name === x.pin ? x.pin : `${x.name} (${x.pin})`])], { ...more, 'data-t': 'otext' });
+    if (d.type === 'bool') return select(at, v === undefined ? '' : v, [NOT_SET, ...(d.options || [[true, 'Yes'], [false, 'No']])], { ...more, 'data-t': 'obool' });
+    if (d.type === 'bits') return `<div class="bits">${d.options.map(([n, label]) => `<label class="check"><input type="checkbox" data-act-change="paramBit" data-args="${esc(JSON.stringify([d.section, d.name, n]))}"${v & n ? ' checked' : ''}><span>${esc(label)}</span></label>`).join('')}
+      <span class="hint">${v === undefined ? 'Not set' : v ? '' : 'Set to no condition'}</span>${v === undefined ? '' : button('Clear', 'clearParam', [d.section, d.name], 'small quiet')}</div>`;
+    const type = { text: 'otext', digits: 'otext', int: 'oint', number: 'onum' }[d.type];
+    let box = input(at, v, type, { ...more, inputmode: { int: 'numeric', digits: 'numeric', number: 'decimal' }[d.type] });
+    if (d.secret && !app.shown[d.name]) box = box.replace('type="text"', 'type="password"').replace('autocomplete="off"', 'autocomplete="new-password"');
+    return `<div class="with-unit">${box}${d.unit ? `<span class="hint">${esc(d.unit)}</span>` : ''}${d.secret ? button(app.shown[d.name] ? 'Hide' : 'Show', 'showSecret', [d.name]) : ''}</div>`;
+  }
+
+  const listButton = (d, v) => ((v || []).length < d.max ? button(d.type === 'frames' ? 'Add command' : 'Add filter', 'addToList', [d.section, d.name]) : `<span class="hint">${d.max === 1 ? '' : `All ${d.max} are used`}</span>`);
+
+  /* CAN Filters, or commands with a repeat time. */
+  function paramList(d, v) {
+    if (!v || !v.length) return '<p class="hint">None yet.</p>';
+    const frames = d.type === 'frames';
+    const rows = v.map((x, i) => {
+      const at = `${paramAt(d)}.${i}.`, args = JSON.stringify([d.section, d.name, i]), id = `<td class="w110">${input(at + 'can_id', x.can_id, 'canid', { class: 'mono', maxlength: 8, placeholder: '2A1', 'aria-label': 'CAN ID (hex)' })}</td>`;
+      const cells = frames ? `${id}
+        <td>${input(at + 'data', x.data, 'hex', { class: 'mono', maxlength: 16, placeholder: '1122334455667788', 'aria-label': 'CAN data (hex)' })}</td>
+        <td class="w90"><input type="checkbox" data-act-change="frameRepeat" data-args="${esc(args)}"${x.repeat ? ' checked' : ''} aria-label="Repeat"></td>
+        <td class="w140">${x.repeat ? input(at + 'repeat_ms', x.repeat_ms, 'int', { 'aria-label': 'Repeat time in milliseconds' }) : ''}</td>` : `${id}
+        <td class="w170">${input(at + 'filter', x.filter, 'hex', { class: 'mono', maxlength: 16, 'aria-label': 'Filter (hex)' })}</td>
+        <td class="w170">${select(at + 'byte_order', x.byte_order, [['big', 'High byte first'], ['little', 'Low byte first']], { 'aria-label': 'Byte order' })}</td>
+        <td class="w70">${input(at + 'shift', x.shift, 'sint', { 'aria-label': 'Shift' })}</td>
+        <td class="w90">${input(at + 'resolution', x.resolution, 'num', { 'aria-label': 'Resolution' })}</td>
+        <td class="w70">${input(at + 'offset', x.offset, 'num', { 'aria-label': 'Offset' })}</td>
+        <td><input type="checkbox" data-act-change="filterAbs" data-args="${esc(args)}"${x.abs ? ' checked' : ''} aria-label="Absolute value"></td>
+        <td class="w110">${select(at + 'compare', x.compare, P.COMPARE, { 'aria-label': 'Compare' })}</td>
+        <td class="w90">${input(at + 'threshold1', x.threshold1, 'num', { 'aria-label': 'Threshold 1' })}</td>
+        <td class="w90">${P.twoThresholds(x) ? input(at + 'threshold2', x.threshold2, 'num', { 'aria-label': 'Threshold 2' }) : ''}</td>`;
+      return `<tr>${cells}<td class="acts">${cross('deleteFromList', [d.section, d.name, i], 'Delete line ' + (i + 1))}</td></tr>`;
+    }).join('');
+    return `<div class="scroll"><table style="min-width:${frames ? 560 : 1060}px"><thead><tr>${(frames ? ['CAN ID', 'CAN data (hex bytes)', 'Repeat', 'Every (ms)'] : ['CAN ID', 'Filter (hex)', 'Byte order', 'Shift', 'Resolution', 'Offset', 'Absolute', 'Compare', 'Threshold 1', 'Threshold 2']).map(h => `<th>${h}</th>`).join('')}<th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${frames ? '' : '<p class="hint">Real value = (data and Filter, shifted) × resolution + offset. A positive shift goes right (&gt;&gt;), a negative one left (&lt;&lt;). Absolute drops the minus sign before comparing.</p>'}`;
   }
 
   // ---------- Rules tab ----------
@@ -381,7 +466,7 @@
   // ---------- Drawing the page ----------
   function render() {
     const el = document.activeElement, key = el && el.dataset ? el.dataset.b || null : null;
-    $('main').innerHTML = { modbus: modbusView, can: canView, board: boardView, rules: rulesView }[app.tab]();
+    $('main').innerHTML = ({ modbus: modbusView, can: canView, board: boardView, rules: rulesView }[app.tab] || paramsView)(app.tab);
     if (key) { const again = $('main').querySelector(`[data-b="${CSS.escape(key)}"]`); if (again) again.focus(); }
     showCanString(); refresh();
   }
@@ -391,14 +476,14 @@
   /* Everything outside the open tab: tab labels, preview and checks. Safe to call while typing. */
   function refresh() {
     const problems = B.check(app.doc), errors = problems.filter(p => p.level === 'error');
-    setHtml('tabs', [['modbus', 'Modbus'], ['can', 'CAN'], ['board', 'Onboard I/O'], ['rules', 'Rules']].map(([id, label]) => {
+    setHtml('tabs', [['connections', 'Connections'], ['device', 'Device'], ['modbus', 'Modbus'], ['can', 'CAN'], ['board', 'Onboard I/O'], ['rules', 'Rules'], ['power', 'Power']].map(([id, label]) => {
       const n = errors.filter(e => e.tab === id).length;
       return `<button data-act="tab" data-args='["${id}"]'${app.tab === id ? ' aria-current="page"' : ''}>${label}${n ? `<span class="bad">${n} to fix</span>` : ''}</button>`;
     }).join(''));
     if (document.activeElement !== $('site')) $('site').value = app.doc.name;
     $('layout').classList.toggle('open', app.open);
     $('previewBtn').setAttribute('aria-pressed', app.open);
-    $('partNote').hidden = app.part !== 'device';
+    $('partNote').hidden = !SECRETS.some(d => app.doc.params[d.section][d.name] !== undefined);
     showUnsaved();
     if (app.open) {
       setHtml('problems', problems.length ? problems.map(p => `<button class="${p.level}" data-act="tab" data-args='["${p.tab}"]'>${esc(p.text)}</button>`).join('') : '<p>No problems found.</p>');
@@ -414,10 +499,9 @@
     $('unsaved').hidden = !open.length;
     $('unsaved').textContent = `Your changes to the open ${open.join(' and ')} are not in this preview yet. Press Save to add them.`;
   }
-  function previewText() {
-    if (app.part === 'device') return B.format(B.toDeviceConfig(app.doc));
+  function previewText(real) { // passwords are dots, unless the real text is asked for
     if (STRINGS[app.part]) return B.canStrings(app.doc, app.part);
-    const f = B.toFile(app.doc); return B.format(app.part === 'all' ? f : f[app.part]);
+    const f = real ? B.toFile(app.doc) : B.hideSecrets(B.toFile(app.doc)); return B.format(app.part === 'all' ? f : f[app.part] || {});
   }
 
   let toastTimer;
@@ -443,16 +527,20 @@
   function setPath(path, value) {
     const parts = path.split('.'), last = parts.pop();
     let o = app; for (const p of parts) o = o[p];
-    o[last] = value;
+    if (value === undefined) delete o[last]; else o[last] = value;
   }
   function getPath(path) { return path.split('.').reduce((o, p) => o[p], app); }
 
   function readField(el) { // { value } or { bad: true }
     const v = el.value, t = el.dataset.t;
+    if (t[0] === 'o' && v.trim() === '') return { value: undefined }; // an empty parameter is not set
+    if (t === 'otext') return { value: v.trim() };
+    if (t === 'oint' || t === 'sint') return /^\s*-?\d+\s*$/.test(v) ? { value: Number(v) } : { bad: true };
+    if (t === 'onum') return Number.isFinite(num(v)) ? { value: num(v) } : { bad: true };
     if (t === 'int') return /^\s*\d+\s*$/.test(v) ? { value: Number(v) } : { bad: true };
     if (t === 'num') return Number.isFinite(num(v)) ? { value: num(v) } : { bad: true };
     if (t === 'name') return B.cleanName(v) ? { value: B.cleanName(v) } : { bad: true };
-    if (t === 'hex' || t === 'byte') return { value: v.replace(/[^0-9a-fA-F]/g, '').toUpperCase() };
+    if (t === 'hex' || t === 'byte' || t === 'canid') return { value: v.replace(/[^0-9a-fA-F]/g, '').toUpperCase() };
     return { value: v };
   }
 
@@ -481,8 +569,9 @@
     if (r.bad) toast(d.t === 'name' ? 'Use letters, numbers and _ in a name.' : 'Enter a number.');
     else if ('lazy' in d) lazy(d.b, r.value);
     else if (d.t === 'byte') setPath(d.b, r.value.padStart(2, '0'));
+    else if (d.t === 'canid' && r.value) { setPath(d.b, r.value.padStart(r.value.length > 3 ? 8 : 3, '0')); refresh(); }
     el.classList.remove('invalid');
-    el.value = getPath(d.b); // show what is stored
+    const now = getPath(d.b); el.value = now === undefined ? '' : now; // show what is stored
   });
 
   /* Values other parts of the project refer to: changed only when typing is finished. */
@@ -493,7 +582,8 @@
       if (value === old) return;
       if (all.some(y => y !== x && y[pin[3]].toLowerCase() === value.toLowerCase())) { toast(`${value} is already in the list.`); return; }
       x[pin[3]] = value;
-      if (pin[3] === 'pin') { // rules point at the pin
+      if (pin[3] === 'pin') { // rules and some parameters point at the pin
+        pinParams(old).forEach(d => { app.doc.params[d.section][d.name] = value; });
         if (x.name === old && !all.some(y => y !== x && y.name === value)) x.name = value;
         for (const r of app.doc.rules) for (const y of [...r.when, ...r.then]) if (y.src === 'board' && y.pin === old) y.pin = value;
         if (app.rule) for (const y of [...app.rule.when, ...app.rule.then]) if (Object.values(B.ONBOARD).some(o => o.fn === y.fn) && y.id === old) y.id = value;
@@ -522,7 +612,10 @@
     const path = el.dataset.b, line = /^rule\.(when|then)\.(\d+)\.(fn|group|id|agg)$/.exec(path);
     if (line && el.value === '*') { chooseSeveral(Number(line[2])); return; }
     const type = /^doc\.modbus\.templates\.(\d+)\.(\d+)\.type$/.exec(path), data = /^(doc\.modbus\.templates\.\d+\.\d+\.map\.\d+)\.2$/.exec(path);
-    setPath(path, el.dataset.t === 'int' ? Number(el.value) : el.value);
+    const t = el.dataset.t, unset = t && t[0] === 'o' && el.value === '';
+    setPath(path, unset ? undefined : t === 'int' || t === 'oint' ? Number(el.value) : t === 'obool' ? el.value === 'true' : el.value);
+    const filter = /^(doc\.params\..+)\.compare$/.exec(path);
+    if (filter && !P.twoThresholds(getPath(filter[1]))) delete getPath(filter[1]).threshold2;
     if (line) { // a new source or device: the later choices start again
       const x = app.rule[line[1]][line[2]];
       if (line[3] === 'agg') { x.value = ''; x.op = el.value === 'last' ? '==' : '>'; }
@@ -554,6 +647,9 @@
 
   const TELEMETRY_S = 60; // the interval a new tick starts with
   const changes = {
+    paramBit(el, section, name, n) { const v = app.doc.params[section]; v[name] = el.checked ? (v[name] || 0) | n : (v[name] || 0) & ~n; render(); },
+    frameRepeat(el, section, name, i) { const x = app.doc.params[section][name][i]; x.repeat = el.checked; if (!el.checked) delete x.repeat_ms; render(); },
+    filterAbs(el, section, name, i) { app.doc.params[section][name][i].abs = el.checked; refresh(); },
     rekey(el, tpl, i, old) {
       const map = app.doc.modbus.templates[tpl][i].map;
       map[el.value] = map[old]; delete map[old]; render();
@@ -594,6 +690,7 @@
 
   // ---------- Buttons ----------
   const ruleNames = test => app.doc.rules.filter(r => [...r.when, ...r.then].some(test)).map(r => r.name).join(', ');
+  const pinUses = pin => [ruleNames(r => r.src === 'board' && r.pin === pin), ...pinParams(pin).map(d => `${d.label} (Device tab)`)].filter(Boolean).join(', ');
   const inUse = (what, where) => dialog(`${what} is in use`, `<p>${esc(where)}</p>`, '');
 
   /* Turns "door_1, door_2" into IDs in the names list, adding the ones that are new. */
@@ -618,7 +715,7 @@
 
   const unsaved = () => [app.can && JSON.stringify({ ...app.can, before: undefined }) !== app.can.before && 'CAN message',
     app.rule && JSON.stringify({ ...app.rule, before: undefined }) !== app.rule.before && 'rule'].filter(Boolean);
-  function replaceDoc(doc, message) { app.doc = doc; app.can = app.rule = null; app.errors = []; render(); toast(message); }
+  function replaceDoc(doc, message) { app.doc = doc; app.lost = []; app.can = app.rule = null; app.errors = []; render(); toast(message); }
 
   const nextFrameId = () => B.nextId(app.doc.can.map(m => m.frame));
   function openCan(m) {
@@ -628,16 +725,20 @@
   }
 
   const actions = {
+    clearParam(section, name) { delete app.doc.params[section][name]; render(); },
+    showSecret(name) { app.shown[name] = !app.shown[name]; render(); },
+    addToList(section, name) { const v = app.doc.params[section], d = param(section, name); v[name] = [...(v[name] || []), d.type === 'frames' ? P.newFrame() : P.newFilter()]; render(); },
+    deleteFromList(section, name, i) { const v = app.doc.params[section]; v[name].splice(i, 1); if (!v[name].length) delete v[name]; render(); },
     tab(id) { app.tab = id; app.errors = []; render(); window.scrollTo(0, 0); },
     sub(id) { app.sub = id; render(); },
     preview() { app.open = !app.open; refresh(); },
     copyText(text) { copyText(text, 'Copied ' + text); },
-    copyJson() { copyText(previewText(), 'Copied.'); },
-    downloadPart() { if (app.part === 'all') actions.export(); else if (STRINGS[app.part]) download(previewText(), '-can', STRINGS[app.part]); else download(previewText(), app.part === 'device' ? '-device-config' : '-' + app.part); },
-    new() { confirmBox('Start a new site?', 'This clears the Modbus, CAN, Onboard I/O and Rules tabs. Export the JSON first if you want to keep it.', 'Clear everything', () => replaceDoc(B.empty(), 'Started a new site.')); },
+    copyJson() { copyText(previewText(true), $('partNote').hidden ? 'Copied.' : 'Copied, with the real passwords.'); },
+    downloadPart() { if (app.part === 'all') actions.export(); else if (STRINGS[app.part]) download(previewText(), '-can', STRINGS[app.part]); else download(previewText(true), '-' + app.part); },
+    new() { confirmBox('Start a new site?', 'This clears every tab. Export the JSON first if you want to keep it.', 'Clear everything', () => replaceDoc(B.empty(), 'Started a new site.')); },
     example() {
       dialog('Load an example', `<label class="field"><span>Example</span><select name="which">${B.EXAMPLES.map(x => `<option value="${x.id}">${esc(x.label)}</option>`).join('')}</select></label>
-        <p style="margin-top:10px">This replaces what is in the Modbus, CAN, Onboard I/O and Rules tabs. Export the JSON first if you want to keep it.</p>`, 'Load example',
+        <p style="margin-top:10px">This replaces what is in every tab. Export the JSON first if you want to keep it.</p>`, 'Load example',
         d => { replaceDoc(B.EXAMPLES.find(x => x.id === d.querySelector('[name=which]').value).make(), 'Loaded the example.'); });
     },
     import() {
@@ -651,9 +752,10 @@
       $('file').onchange = async e => { const f = e.target.files[0]; if (f) $('text').value = await f.text(); };
     },
     export() {
-      const errors = B.check(app.doc).filter(p => p.level === 'error'), open = unsaved();
-      if (!errors.length && !open.length) { download(); return; }
+      const errors = B.check(app.doc).filter(p => p.level === 'error'), open = unsaved(), gone = lost();
+      if (!errors.length && !open.length && !gone.length) { download(); return; }
       dialog('Before you export', (open.length ? `<p>You have an unsaved ${open.join(' and an unsaved ')}. It will not be in the file.</p>` : '')
+        + (gone.length ? `<p>These were filled in before, but passwords are forgotten when the browser tab is closed. They will not be in the file: ${esc(gone.map(d => d.label).join(', '))}.</p>` : '')
         + (errors.length ? `<p>The firmware would refuse or misread this file:</p><ul>${errors.map(e => `<li>${esc(e.text)}</li>`).join('')}</ul>` : ''), 'Export anyway', () => { download(); });
     },
 
@@ -733,8 +835,8 @@
       render(); const el = $('main').querySelector(`[data-b="doc.board.${k}.${app.doc.board[k].length - 1}.name"]`); el.focus(); el.select();
     },
     deleteOnboard(k, i) {
-      const x = app.doc.board[k][i], used = ruleNames(r => r.src === 'board' && r.pin === x.pin);
-      if (used) { inUse(x.name, `Change these rules first: ${used}.`); return; }
+      const x = app.doc.board[k][i], used = pinUses(x.pin);
+      if (used) { inUse(x.name, `Change these first: ${used}.`); return; }
       app.doc.board[k].splice(i, 1); render();
     },
     addCan(kind) { openCan({ kind, ...(kind === 'write' ? { frame: nextFrameId() } : {}), id: '', ext: false, rtr: false, dlc: 8, label: '', data: Array(8).fill('00'), match: {}, signals: [] }); render(); focusFirst(); },

@@ -20,7 +20,7 @@ h3 { font-size: 14px; color: var(--head); }
 .top { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .site { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .site input { width: 170px; }
-.tabs { display: flex; gap: 4px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .tabs button, .sub button { border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; padding: 7px 13px; border-radius: 6px; cursor: pointer; }
 .tabs button:hover, .sub button:hover { color: var(--head); background: var(--raised); }
 .tabs button[aria-current], .sub button[aria-current] { color: #fff; background: var(--primary); }
@@ -148,3 +148,16 @@ dialog .ticks { max-height: 300px; overflow: auto; display: grid; grid-template-
 .grow2 { flex: 1 1 170px; max-width: 290px; min-width: 0; }
 .cond + .btn { margin-top: 2px; }
 .cond .info { margin-top: 8px; max-width: none; }
+
+/* parameters: name, field, explanation */
+.param { display: grid; grid-template-columns: minmax(150px, 230px) minmax(200px, 330px) minmax(0, 1fr); gap: 6px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.panel > .param:first-child { border-top: 0; padding-top: 0; }
+.panel > h2 + .param { margin-top: 10px; }
+.param .lead { font-weight: 600; color: var(--head); }
+.param.wide { display: block; }
+.param.wide .head { margin-bottom: 6px; }
+.with-unit { display: flex; align-items: center; gap: 8px; }
+.with-unit input { flex: 1; min-width: 0; }
+.bits { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
+.alert { color: var(--warn); }
+@media (max-width: 900px) { .param { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
