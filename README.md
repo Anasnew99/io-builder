@@ -1,8 +1,48 @@
 # IO Builder
 
-A web page for setting up the inputs, outputs and rules of an IoT device. It exports everything as one JSON file for the device firmware.
+Sets up the inputs, outputs, rules and settings of an IoT device, as one JSON config for the device firmware.
 
-It is plain HTML, CSS and JavaScript. There is nothing to install or build, and it works offline.
+It is made with React and Material UI, and can be used in two ways:
+
+- as a **React component** in your own project
+- as a **page of its own**, which also works offline
+
+## Use it in a React project
+
+```bash
+npm install react-io-builder
+```
+
+Your project needs React 18 or 19 and Material UI 6 or 7.
+
+```jsx
+import { useState } from "react";
+import { IoBuilder } from "react-io-builder";
+
+function Setup() {
+  const [config, setConfig] = useState({});
+  return <IoBuilder value={config} onChange={setConfig} />;
+}
+```
+
+It fills the width it is given and takes the colours of your Material UI theme. It saves nothing itself: you get the config and decide what to do with it.
+
+| Prop | Meaning |
+|---|---|
+| `value` | The config, the same object as an exported file. Any part may be missing |
+| `onChange(config, { unsaved })` | Called after every change. `unsaved` lists forms that are open with changes that are not in the config yet: `"CAN message"`, `"rule"`, both or none |
+| `defaultTab` | The tab to open on: `connections`, `device`, `modbus`, `can`, `board`, `rules` or `power` |
+
+The config contains the real passwords.
+
+Also exported:
+
+| Function | Result |
+|---|---|
+| `checkConfig(config)` | What is wrong: a list of `{ level, tab, text }`. `level` is `"error"` or `"warning"` |
+| `summarizeConfig(config)` | One short line per tab, for example `{ rules: "3 rules, 1 disabled" }` |
+| `normalizeConfig(config)` | The config as the builder would write it, so two can be compared |
+| `TABS`, `PARAMS` | The tabs, and all settings with their names, types and hints |
 
 ## What it does
 
@@ -55,20 +95,24 @@ Text can be compared with =, ≠, contains, does not contain, starts with, ends 
 
 A rule can write a Modbus coil or register, switch an onboard output, write a CAN frame, or send telemetry.
 
-## How to use it
+## Use it as a page
 
-1. Download or clone this repository.
-2. Open `index.html` in a browser.
-3. Choose **Load example** to see a finished setup, or **New** to start from nothing.
-4. Choose **Export JSON** when you are done.
+```bash
+npm install
+npm run dev
+```
 
-Your work is saved in the browser as you go. The preview on the right shows the JSON and lists anything that needs fixing.
+Open http://localhost:8090. Choose **Load example** to see a finished setup, or **New** to start from nothing. Choose **Export JSON** when you are done.
+
+`npm run build:app` makes one file, `app/index.html`. It opens with a double-click, needs no server and works offline.
+
+Your work is saved in the browser as you go. **Preview JSON** shows the file and lists anything that needs fixing.
 
 **Import** accepts an exported file, a Modbus template configuration, or a list of CAN strings such as `t7DF802010C0000000000` and `Bt2A18@0:01;BMS_Temps`.
 
 ### Your own examples
 
-To add examples that stay on your computer, put a file called `examples.local.js` next to `index.html`. Git ignores it, and the page works the same without it.
+To add examples that stay on your computer, put a file called `examples.local.js` next to `index.html` (for the one-file version, next to `app/index.html`). Git ignores it, it is never part of a build, and the page works the same without it.
 
 ```js
 window.IOB_LOCAL = {
@@ -130,17 +174,22 @@ Settings of the unit are in `connections`, `device`, `power` and `can`, each und
 }
 ```
 
-All names, types and hints are in `params.js`.
+All names, types and hints are in `src/core/params.js`.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `index.html` | The page |
-| `app.js` | The screens |
-| `core.js` | File format, import, export and checks. It has no screen code, so it also runs in Node |
-| `params.js` | The settings of the unit: names, types, hints and checks |
-| `style.css` | Styles |
+| `src/index.js` | What the package exports |
+| `src/IoBuilder.jsx` | The component |
+| `src/components/` | The tabs, the preview and the shared fields |
+| `src/core/` | File format, import, export, checks and settings. No screen code, so it also runs in Node |
+| `src/app/` | The page of its own: site name, examples, export, and saving in the browser |
+
+## Publish a new version
+
+1. Raise `version` in `package.json`.
+2. Run `npm publish`. It builds the package first. Only `dist/` and this README are published.
 
 ## Status and next plan
 

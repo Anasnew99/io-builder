@@ -1,2 +1,6 @@
+node_modules/
+/dist/
+/app/
+*.tgz
 # Examples for this computer only
 examples.local.js
